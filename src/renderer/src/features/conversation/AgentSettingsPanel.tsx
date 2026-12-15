@@ -11,7 +11,19 @@ import {
   type TestRoutineInput,
   userAssignedSkills,
 } from "@openbot/contracts/ipc";
-import { Blocks, BookMarked, CalendarClock, FileText, Folder, Gauge, Puzzle, Table2, Upload } from "@openbot/ui";
+import {
+  Bell,
+  Blocks,
+  BookMarked,
+  CalendarClock,
+  FileText,
+  Folder,
+  Gauge,
+  Puzzle,
+  Switch,
+  Table2,
+  Upload,
+} from "@openbot/ui";
 import { SettingsLinkGroup, SettingsLinkRow } from "@openbot/ui/components/SettingsPanel";
 import type { AgentProfile } from "@openbot/ui/data";
 import type { BrowserProfileSelectProfile } from "@openbot/ui/features/browser/BrowserProfileSelect";
@@ -20,6 +32,7 @@ import {
   type AgentInstructionsCalls,
   AgentInstructionsView,
 } from "@openbot/ui/features/conversation/AgentInstructionsView";
+import { type AgentMemorySourceApi, AgentMemorySourceRows } from "@openbot/ui/features/conversation/AgentMemorySource";
 import {
   AgentSessionSettings,
   type AgentSessionSettingsApi,
@@ -45,9 +58,11 @@ import { createStorageUsage } from "../files/storage-usage";
 import { AgentMemoriesSettings } from "./AgentMemoriesSettings";
 import { AgentRoutinesSettings, type DetailLeaveGuard, type RoutineSelectionRequest } from "./AgentRoutinesSettings";
 import { AgentSkillsModal, type AgentSkillsMode, type SkillDetail } from "./AgentSkillsModal";
+import { agentCheckInOn, setAgentCheckIn } from "./agent-check-in";
 import { conversationPort, type SharedTableCalls } from "./conversation-port";
 import type { AgentNotificationLevelCalls, ConversationRuntime } from "./conversation-runtime";
 import { type AgentMemoriesApi, agentMemoriesPort, type MemoriesPort } from "./memories-port";
+import { desktopMemorySourceApi, memorySourcePort } from "./memory-source-port";
 import type { EventRoutinesApi } from "./routine-webhooks-api";
 import {
   type AgentRoutinesApi,
@@ -75,6 +90,8 @@ interface AgentSettingsPanelProps
   skillCatalog?: SkillCatalogCalls | undefined;
   localHost?: boolean;
   sessionSettingsEditable?: boolean;
+  memorySourceEditable?: boolean;
+  serverName?: string | undefined;
   memoryLimit?: number | undefined;
   adminCalls?: ConversationRuntime["admin"] | undefined;
   onPublish?: (() => void) | undefined;
@@ -82,6 +99,7 @@ interface AgentSettingsPanelProps
   onOpenApps?: (() => void) | undefined;
   onWidthChange: (width: number) => void;
   skillSelectionRequest?: { skillId: string } | null | undefined;
+  onSkillsClosed?: (() => void) | undefined;
   instructionsFile?: AgentInstructionsCalls | undefined;
   instructionsRequest?: { agentId: string } | null | undefined;
   settingReveal?: AgentSettingReveal | null | undefined;
@@ -100,6 +118,7 @@ interface AgentSettingsPanelProps
   routines?: AgentRoutinesApi | undefined;
   routineRunPlace?: boolean | undefined;
   routinesOnce?: boolean | undefined;
+  routineCheckScripts?: boolean | undefined;
   routineRunCommand?: ((input: TestRoutineInput) => Promise<string>) | undefined;
   routineResultsServerId?: string | RoutineResultsCalls | undefined;
   memoriesApi?: AgentMemoriesApi | undefined;
@@ -151,11 +170,16 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
         }),
     };
   });
+  const memorySource = createMemo((): AgentMemorySourceApi | undefined => {
+    if (!props.memorySourceEditable) return undefined;
+    if (props.remoteClient) return props.adminCalls?.memorySource;
+    return desktopMemorySourceApi(memorySourcePort(), props.skillsServerId);
+  });
   const [panelWidth, setPanelWidth] = createSidePanelWidth();
   const [draft, setDraft] = createStore({
     tables: { count: 0, open: false },
     memories: { count: 0, open: false },
-    routines: { count: 0, open: false },
+    routines: { count: 0, open: false, checkIn: false, savingCheckIn: false },
     files: { open: false },
     instructions: { open: false },
     skills: { count: 0, open: false, reopenAfterMarketplace: false },
@@ -229,6 +253,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
       props.localHost === true || props.routineRunPlace === true,
       props.routineResultsServerId,
       props.localHost === true || props.routinesOnce === true,
+      props.localHost === true || props.routineCheckScripts === true,
     ),
   );
   const routinesPort = createMemo(() => {
@@ -314,6 +339,8 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
         state.tables.open = false;
         state.memories.open = false;
         state.routines.open = false;
+        state.routines.checkIn = false;
+        state.routines.savingCheckIn = false;
         state.files.open = false;
         state.instructions.open = false;
         state.skills.open = false;
@@ -361,14 +388,39 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
       });
   }
 
+  let routinesLoad = 0;
   function loadRoutinesCount(port: RoutinesPort): void {
+    const load = ++routinesLoad;
+    const agentId = currentAgentId();
     void port
       .list()
       .catch(() => [])
       .then((items) => {
+        if (load !== routinesLoad || agentId !== currentAgentId()) return;
         setDraft((state) => {
           state.routines.count = items.length;
+          state.routines.checkIn = agentCheckInOn(items);
         });
+      });
+  }
+
+  function changeCheckIn(on: boolean): void {
+    const agentId = currentAgentId();
+    routinesLoad += 1;
+    setDraft((state) => {
+      state.routines.checkIn = on;
+      state.routines.savingCheckIn = true;
+    });
+    setAgentCheckIn(routinesPort(), on, t("agentSettings.checkIn.routineName"))
+      .catch((error: unknown) => {
+        actionToast.error(errorMessage(error, t("agentSettings.checkIn.failed")));
+      })
+      .finally(() => {
+        if (agentId !== currentAgentId()) return;
+        setDraft((state) => {
+          state.routines.savingCheckIn = false;
+        });
+        loadRoutinesCount(routinesPort());
       });
   }
 
@@ -505,6 +557,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
           </Show>
           <Show
             when={
+              memorySource() ||
               memoriesShown() ||
               skillsMode() !== "hidden" ||
               props.tablesVisible !== false ||
@@ -523,6 +576,16 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                     })
                   }
                 />
+              </Show>
+              <Show when={memorySource()}>
+                {(api) => (
+                  <AgentMemorySourceRows
+                    agentId={props.agent.id}
+                    agentName={props.agent.name}
+                    hostName={props.serverName}
+                    api={api()}
+                  />
+                )}
               </Show>
               <Show when={memoriesShown()}>
                 <SettingsLinkRow
@@ -577,6 +640,21 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
           <Show when={routinesShown() || props.onOpenUsage || props.onOpenApps || props.onPublish}>
             <SettingsLinkGroup inset title={t("agentSettings.groups.does")}>
               <Show when={routinesShown()}>
+                <div class="agent-settings-switch-row">
+                  <span class="settings-link-label">
+                    <span class="settings-link-icon">
+                      <Bell aria-hidden="true" />
+                    </span>
+                    <span class="settings-link-text ui-text-truncate">{t("agentSettings.checkIn.label")}</span>
+                  </span>
+                  <Switch
+                    size="sm"
+                    aria-label={t("agentSettings.checkIn.label")}
+                    checked={draft.routines.checkIn}
+                    disabled={draft.routines.savingCheckIn}
+                    onChange={changeCheckIn}
+                  />
+                </div>
                 <SettingsLinkRow
                   icon={<CalendarClock aria-hidden="true" />}
                   label={t("agentSettings.links.routines")}
@@ -729,11 +807,12 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                 }
               : undefined
           }
-          onOpenChange={(open) =>
+          onOpenChange={(open) => {
             setDraft((state) => {
               state.skills.open = open;
-            })
-          }
+            });
+            if (!open) props.onSkillsClosed?.();
+          }}
           onCountChange={(count) =>
             setDraft((state) => {
               state.skills.count = count;

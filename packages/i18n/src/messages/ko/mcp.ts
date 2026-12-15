@@ -30,7 +30,11 @@ export const messages = {
   "mcp.signIn.pageDescription": "이 페이지는 {host}의 브라우저에서 열려 있어요. 여기에서 로그인하세요.",
   "mcp.signIn.copyHint": "페이지가 열리지 않으면 링크를 복사해 다른 브라우저에서 여세요.",
   "mcp.signIn.copyLink": "링크 복사",
+  "mcp.signIn.pasteHint":
+    "다른 기기에서 로그인했다면 마지막에 그 브라우저에 표시된 주소를 복사해 여기에 붙여 넣으세요.",
   "mcp.test.connected": { other: "연결됨 · 도구 {count}개" },
+  "mcp.test.noTools":
+    "연결됐지만 서버에 도구가 없어요. 서비스 자체 설정에서 켜진 도구를 확인한 다음 다시 테스트하세요.",
   "mcp.status.testing": "테스트 중…",
   "mcp.status.failed": "실패",
   "mcp.status.enabled": "사용 중",
@@ -38,6 +42,7 @@ export const messages = {
   "mcp.status.signedIn": "로그인됨",
   "mcp.status.signingIn": "로그인 중…",
   "mcp.status.signInNeeded": "로그인 필요",
+  "mcp.status.signInAppNeeded": "로그인 앱 필요",
   "mcp.status.refused": "거부됨",
   "mcp.status.checkUrl": "URL을 확인하세요",
   "mcp.status.noAnswer": "응답 없음",
@@ -65,6 +70,8 @@ export const messages = {
   "mcp.panel.commandDescription":
     "프로그램만 입력하세요. 이 필드는 명령줄로 해석되지 않으므로 serve-sqlite 같은 단어는 아래 인수에 입력하세요.",
   "mcp.panel.arguments": "인수",
+  "mcp.panel.argumentsDescription":
+    "인수는 한 줄에 하나씩 입력하세요. 예를 들어 -y는 한 줄에, 패키지 이름은 다음 줄에 입력해요. 공백이 있는 폴더 경로는 한 줄에 그대로 두세요.",
   "mcp.panel.addArgument": "인수 추가",
   "mcp.panel.argument": "인수 {position}",
   "mcp.panel.removeArgument": "인수 {position} 삭제",
@@ -91,14 +98,15 @@ export const messages = {
   "mcp.panel.key": "키",
   "mcp.panel.value": "값",
   "mcp.panel.testTitle": "테스트",
-  "mcp.panel.testDescription":
-    "이 설정으로 한 번 연결해 제공하는 도구를 알려줘요. 아무것도 저장되거나 보관되지 않아요.",
+  "mcp.panel.testDescription": "이 설정으로 한 번 연결해 제공하는 도구를 알려줘요. 서버 설정은 저장되지 않아요.",
   "mcp.panel.testConnection": "연결 테스트",
   "mcp.panel.notTested": "아직 테스트하지 않았어요.",
   "mcp.panel.signIn": "로그인",
   "mcp.panel.signOut": "로그아웃",
   "mcp.panel.cancelSignIn": "로그인 취소",
+  "mcp.panel.useAddress": "이 주소 사용",
   "mcp.panel.signInTo": "{name}에 로그인",
+  "mcp.panel.noSignInNeeded": "{name}은(는) 로그인이 필요 없어요. 지금 그대로 작동해요.",
   "mcp.panel.signInWaiting": {
     other: "브라우저에서 로그인을 완료하세요. OpenBot은 {count}분 후 대기를 중지해요.",
   },

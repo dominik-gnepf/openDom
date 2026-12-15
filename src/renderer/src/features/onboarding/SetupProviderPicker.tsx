@@ -13,6 +13,7 @@ import {
   isLocalOnlyProvider,
   type ProviderRuntimeStatus,
   type SaveCustomProviderInput,
+  savedCustomModelId,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import {
@@ -52,7 +53,7 @@ export interface SetupProviderProps {
   providerAvailableVersions?: Partial<Record<AgentProviderId, string | null>> | undefined;
   onUpdateProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
   onCancelProviderSignIn?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
-  onDownloadProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
+  onDownloadProvider?: ((provider: AgentProviderId, presentation?: "inline") => void | Promise<void>) | undefined;
   onCancelProviderDownload?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
   onInstallProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
   onSignInProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
@@ -99,6 +100,12 @@ const PROVIDER_DESCRIPTION_KEYS: Readonly<Record<string, AppTextKey>> = {
   "Many models with an OpenRouter API key": "onboarding.provider.openrouterKey",
   "Nous Portal plan or your Hermes setup": "onboarding.provider.hermesNous",
 };
+
+function planDescription(provider: (typeof SETUP_PROVIDERS)[number]) {
+  if (provider.id === "codex") return "onboarding.provider.chatGPTPlan";
+  if (provider.id === "claude") return "onboarding.provider.claudePlan";
+  return provider.description ? PROVIDER_DESCRIPTION_KEYS[provider.description] : undefined;
+}
 
 function providerReady(option: ProviderPickerOption): boolean {
   return option.state === "available" || freeModelsReady(option);
@@ -164,9 +171,11 @@ export function createSetupProviders(
     ).map((provider) => {
       const status = props.agentStatus.providers?.find((candidate) => candidate.id === provider.id);
       const runtime = props.providerRuntimeStatuses?.[provider.id];
-      const descriptionKey = provider.description ? PROVIDER_DESCRIPTION_KEYS[provider.description] : undefined;
+      const descriptionKey = planDescription(provider);
+      const free = provider.id === FREE_PROVIDER && !status?.email;
       return {
         ...provider,
+        name: free ? t("onboarding.provider.freeName") : provider.name,
         description: descriptionKey ? t(descriptionKey) : provider.description,
         state: status?.state ?? fallbackProviderState(props.agentStatus),
         message: status?.message,
@@ -175,11 +184,7 @@ export function createSetupProviders(
         signInPending: status?.signInPending,
         checkError: status?.checkError,
         availableVersion: props.providerAvailableVersions?.[provider.id] ?? null,
-        freeModels: provider.id === "opencode",
-        callout:
-          provider.id === "opencode"
-            ? { title: t("onboarding.provider.tryFree"), detail: t("onboarding.provider.noSignIn") }
-            : null,
+        freeModels: provider.id === FREE_PROVIDER,
         runtimeStatus:
           runtime?.phase === "not-downloaded" && (status?.state === "available" || status?.state === "sign-in-required")
             ? { ...runtime, phase: "ready", version: status.version }
@@ -280,7 +285,7 @@ export function createSetupProviders(
   function firstSavedCustomModel(): AgentModelId | null {
     for (const provider of props.customProviders ?? []) {
       const [model] = provider.models;
-      if (model) return `${provider.id}/${model.id}`;
+      if (model) return savedCustomModelId(provider.id, provider.harness, model.id);
     }
     return null;
   }
@@ -288,7 +293,7 @@ export function createSetupProviders(
   function selectSavedEndpoint(value: SaveCustomProviderInput): void {
     selectCustomProvider(value.harness ?? DEFAULT_CUSTOM_PROVIDER_HARNESS);
     const [firstModel] = value.models;
-    if (firstModel) setCustomModel(`${value.id}/${firstModel.id}`);
+    if (firstModel) setCustomModel(savedCustomModelId(value.id, value.harness, firstModel.id));
   }
 
   const detectedApi = createMemo((): DetectedProviderApi | undefined => {
@@ -343,14 +348,21 @@ export function createSetupProviders(
       if (selectedReady && !(signedIn && selected === FREE_PROVIDER)) return;
       const ready =
         signedIn ??
+        options.find((provider) => providerReady(provider)) ??
         options.find((provider) => provider.state === "sign-in-required" && !provider.freeModels) ??
-        options.find((provider) => providerReady(provider));
+        options.find((provider) => provider.freeModels && provider.runtimeStatus);
       setSelectedProvider(ready?.id ?? null);
     },
   );
 
   createEffect(
-    () => props.agentStatus.providers,
+    () =>
+      props.agentStatus.providers?.map(({ id, connectionState, message, state }) => ({
+        id,
+        connectionState,
+        message,
+        state,
+      })),
     (providers) => {
       for (const provider of SETUP_PROVIDERS) {
         const status = providers?.find((candidate) => candidate.id === provider.id);
@@ -407,9 +419,9 @@ export function createSetupProviders(
     if (focusRefreshTimer) clearTimeout(focusRefreshTimer);
   });
 
-  function providerName(provider: AgentProviderId): string {
+  function providerName(provider: AgentProviderId | null): string {
     return (
-      SETUP_PROVIDERS.find((candidate) => candidate.id === provider)?.name ?? t("onboarding.provider.fallbackName")
+      providerOptions().find((candidate) => candidate.id === provider)?.name ?? t("onboarding.provider.fallbackName")
     );
   }
 
@@ -445,8 +457,20 @@ export function createSetupProviders(
     return followSignIn(provider, (connection) => connection.connect(provider));
   }
 
-  function connectProviderInMainlandChina(provider: AgentProviderId): Promise<boolean> {
-    return followSignIn(provider, (connection) => connection.connectInMainlandChina?.(provider) ?? Promise.resolve());
+  function prepareSignIn(provider: AgentProviderId): void {
+    setError("");
+    setProviderErrors((current) => ({ ...current, [provider]: undefined }));
+    refreshedConnectionStates.delete(provider);
+    connectionStartingMessages.set(
+      provider,
+      props.agentStatus.providers?.find((candidate) => candidate.id === provider)?.message ?? null,
+    );
+  }
+
+  function alternativeSignIn(provider: AgentProviderId): void {
+    chooseProvider(provider);
+    prepareSignIn(provider);
+    props.connection?.alternative(provider);
   }
 
   async function followSignIn(
@@ -461,14 +485,8 @@ export function createSetupProviders(
       await start(connection);
       return true;
     }
-    setError("");
-    setProviderErrors((current) => ({ ...current, [provider]: undefined }));
+    prepareSignIn(provider);
     providersAwaitingFocusRefresh.add(provider);
-    refreshedConnectionStates.delete(provider);
-    connectionStartingMessages.set(
-      provider,
-      props.agentStatus.providers?.find((candidate) => candidate.id === provider)?.message ?? null,
-    );
     try {
       await start(connection);
       return true;
@@ -484,10 +502,8 @@ export function createSetupProviders(
     keepProviderRows();
     setError("");
     setProviderErrors((current) => ({ ...current, [provider]: undefined }));
-    setProviderSelectedByUser(true);
-    setSelectedProvider(provider);
     try {
-      await props.onDownloadProvider(provider);
+      await props.onDownloadProvider(provider, "inline");
       return true;
     } catch (cause) {
       setError(t("onboarding.error.download", { provider: providerName(provider) }), cause);
@@ -524,6 +540,8 @@ export function createSetupProviders(
   return {
     props,
     options: providerOptions,
+    providerName,
+    alternativeSignIn,
     rows: providerRows,
     customInMore,
     selectedProvider,
@@ -554,7 +572,6 @@ export function createSetupProviders(
     selectCustomProvider,
     signInProvider,
     connectProvider,
-    connectProviderInMainlandChina,
     downloadProvider,
     clearChoice: () => {
       choiceChanged = true;
@@ -582,7 +599,6 @@ export interface SetupProviderPickerProps {
 }
 
 export function SetupProviderPicker(props: SetupProviderPickerProps) {
-  const { t } = useText();
   const source = () => props.providers.props;
   const lazyProviderMode = () => Boolean(source().providerRuntimeStatuses || source().onDownloadProvider);
   const connection = createMemo((): ProviderConnection | undefined => {
@@ -591,18 +607,10 @@ export function SetupProviderPicker(props: SetupProviderPickerProps) {
       ? {
           connectKind: api.connectKind,
           alternativeKind: api.alternativeKind,
-          alternative: api.alternative,
+          alternative: props.providers.alternativeSignIn,
           connect: async (provider) => {
             await props.providers.connectProvider(provider);
           },
-          ...(api.mainlandChinaSite && api.connectInMainlandChina
-            ? {
-                mainlandChinaSite: api.mainlandChinaSite,
-                connectInMainlandChina: async (provider) => {
-                  await props.providers.connectProviderInMainlandChina(provider);
-                },
-              }
-            : {}),
         }
       : undefined;
   });
@@ -651,11 +659,7 @@ export function SetupProviderPicker(props: SetupProviderPickerProps) {
         moreProviders={props.providers.rows().hidden}
         customInMore={props.providers.customInMore()}
         customEngine={props.providers.customEngine()}
-        versionInDetail
-        moreCallout={{
-          title: t("onboarding.provider.moreTitle"),
-          detail: t("onboarding.provider.moreDetail"),
-        }}
+        onboarding
         onChooseMoreProvider={props.providers.chooseProvider}
         onChooseMoreCustom={props.providers.chooseMoreCustom}
         detected={

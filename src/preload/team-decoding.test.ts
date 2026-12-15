@@ -38,6 +38,7 @@ import {
   decodeScopedDirectTyping,
   decodeScopedTeamPresence,
   decodeServer,
+  decodeServerRecoveryAvailable,
   decodeServers,
   decodeTeamInvites,
   decodeTeamMember,
@@ -45,6 +46,12 @@ import {
   decodeTeamPresenceSnapshot,
   decodeTeamSessions,
 } from "./team-decoding";
+
+it("rejects malformed server recovery responses", () => {
+  expect(decodeServerRecoveryAvailable(false)).toBe(false);
+  expect(decodeServerRecoveryAvailable(true)).toBe(true);
+  for (const value of ["true", 1, {}, null, undefined]) expect(() => decodeServerRecoveryAvailable(value)).toThrow();
+});
 
 const hostStatus = {
   phase: "online",
@@ -58,6 +65,7 @@ const hostStatus = {
   apiOnline: true,
   remoteDesktopReady: false,
   remoteDesktopScreenRecordingDenied: false,
+  remoteDesktopNeedsX11Session: false,
   remoteDesktopUnattended: false,
   remoteDesktopActiveSessions: 0,
   remoteDesktopMaxSessions: 4,
@@ -158,6 +166,10 @@ const remoteServer = {
   connectionSequence: 2,
 } satisfies ServerSummary;
 
+it("rejects a malformed Mobile Connect flag", () => {
+  expect(() => decodeServer({ ...remoteServer, mobileConnectAvailable: "true" })).toThrow();
+});
+
 const invitePreview = {
   serverId: "server-1",
   serverName: "Studio",
@@ -207,6 +219,17 @@ const typingEvent = {
   event: { type: "team-direct-typing", senderMemberId: "member-1", recipientMemberId: "member-2", typing: true },
 } satisfies ScopedDirectTypingEvent;
 
+const customPlan = {
+  name: "Business",
+  amount: 89_000,
+  currency: "eur",
+  interval: "month",
+  vcpu: 16,
+  memoryGb: 64,
+  storageGb: 500,
+  personalizedSupport: true,
+};
+
 describe("team decoders", () => {
   it.each([
     ["host status", decodeHostStatus, hostStatus],
@@ -239,6 +262,11 @@ describe("team decoders", () => {
       } satisfies RemoteDesktopConnectResult,
     ],
     ["local server", decodeServer, localServer],
+    [
+      "server available for Mobile Connect",
+      decodeServer,
+      { ...remoteServer, role: "owner", mobileConnectAvailable: true },
+    ],
     ["server list", decodeServers, [localServer, remoteServer]],
     ["server without a connection issue", decodeServer, { ...remoteServer, compatibility: null, issue: null }],
     ["server with a failed hosted start", decodeServer, { ...remoteServer, hostedIssue: "wake_failed" }],
@@ -254,11 +282,28 @@ describe("team decoders", () => {
       decodeServer,
       { ...remoteServer, hostedSleep: "waking", hostedStart: { step: "restore", startedAt: 1 } },
     ],
+    [
+      "server that saves its data for a move",
+      decodeServer,
+      { ...remoteServer, hostedSleep: "waking", hostedStart: { step: "move_save", startedAt: 1, movingTo: "pro" } },
+    ],
+    [
+      "server that copies its data for a move",
+      decodeServer,
+      {
+        ...remoteServer,
+        hostedSleep: "waking",
+        hostedStart: { step: "move_copy", startedAt: 1, movingTo: "standard" },
+      },
+    ],
     ["server with no hosted start", decodeServer, { ...remoteServer, hostedStart: null }],
     ["server on this computer", decodeServer, { ...remoteServer, thisComputer: true }],
+    ["joined server with its username", decodeServer, { ...remoteServer, username: "member@example.com" }],
     ["hosted server with plan storage", decodeServer, { ...remoteServer, hosted: true, storageGb: 50 }],
     ["hosted server with no restart", decodeServer, { ...remoteServer, hosted: true, restartAvailable: false }],
     ["server with a key change time", decodeServer, { ...remoteServer, keyChangedAt: 1_700_000_000_000 }],
+    ["custom server that waits for payment", decodeServer, { ...remoteServer, paymentRequired: true }],
+    ["custom server with its plan", decodeServer, { ...remoteServer, paymentRequired: true, customPlan }],
     ["invite preview", decodeInvitePreview, invitePreview],
     ["invite link", decodeInviteUrl, "openbot://join/invite-1"],
     ["pending invite", decodePendingInvite, "openbot://join/invite-1"],
@@ -343,9 +388,32 @@ describe("team decoders", () => {
       { ...remoteServer, hostedStart: { step: "<script>", startedAt: 1 } },
     ],
     ["server with a hosted start without a time", decodeServer, { ...remoteServer, hostedStart: { step: "machine" } }],
+    [
+      "server that moves to an unknown plan",
+      decodeServer,
+      { ...remoteServer, hostedStart: { step: "move_save", startedAt: 1, movingTo: "<script>" } },
+    ],
+    [
+      "server that moves to a plan given as a number",
+      decodeServer,
+      { ...remoteServer, hostedStart: { step: "move_copy", startedAt: 1, movingTo: 2 } },
+    ],
     ["server on this computer marked false", decodeServer, { ...remoteServer, thisComputer: false }],
+    ["server with a numeric username", decodeServer, { ...remoteServer, username: 7 }],
     ["server with a fractional plan storage", decodeServer, { ...remoteServer, storageGb: 1.5 }],
     ["server with a text plan storage", decodeServer, { ...remoteServer, storageGb: "50" }],
+    ["custom server with payment marked false", decodeServer, { ...remoteServer, paymentRequired: false }],
+    [
+      "custom server with a text price",
+      decodeServer,
+      { ...remoteServer, customPlan: { ...customPlan, amount: "890" } },
+    ],
+    [
+      "custom server with an unknown currency",
+      decodeServer,
+      { ...remoteServer, customPlan: { ...customPlan, currency: "btc" } },
+    ],
+    ["custom server with no memory", decodeServer, { ...remoteServer, customPlan: { ...customPlan, memoryGb: 0 } }],
     ["server with a text key change time", decodeServer, { ...remoteServer, keyChangedAt: "2026-10-31" }],
     ["server with a negative key change time", decodeServer, { ...remoteServer, keyChangedAt: -1 }],
     ["invite preview for an owner", decodeInvitePreview, { ...invitePreview, role: "owner" }],

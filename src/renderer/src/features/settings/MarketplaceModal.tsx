@@ -3,10 +3,15 @@ import { ConfirmDialog } from "@openbot/ui";
 import { AgentUpdateDialog } from "@openbot/ui/features/marketplace/AgentUpdateDialog";
 import { Marketplace } from "@openbot/ui/features/marketplace/Marketplace";
 import type { MarketplaceApp } from "@openbot/ui/features/marketplace/marketplace-model";
-import { createMarketplaceNavigation } from "@openbot/ui/features/marketplace/marketplace-view";
+import {
+  connectorOpensSetup,
+  createMarketplaceNavigation,
+  openAppSetup,
+} from "@openbot/ui/features/marketplace/marketplace-view";
 import { McpConnectDialog } from "@openbot/ui/features/settings/McpConnectDialog";
 import { McpSignInPageDialog, McpSignInRelayDialog } from "@openbot/ui/features/settings/McpSignInPage";
 import { PluginUninstallDialog } from "@openbot/ui/features/settings/PluginUninstallDialog";
+import type { SettingsPageBack } from "@openbot/ui/features/settings/SettingsDialogShell";
 import { useText } from "@openbot/ui/text";
 import { createEffect, createSignal, Show, untrack } from "solid-js";
 import { McpServerControls } from "../servers/McpServerControls";
@@ -23,6 +28,7 @@ export interface MarketplaceModalProps extends MarketplaceControllerProps {
   onInitialPluginSlugConsumed?: (() => void) | undefined;
   initialListing?: MarketplaceListingLink | undefined;
   onInitialListingConsumed?: (() => void) | undefined;
+  onBack?: ((back: SettingsPageBack | null) => void) | undefined;
 }
 
 export function MarketplaceModal(props: MarketplaceModalProps) {
@@ -48,8 +54,11 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
     const app = model.apps().find((candidate) => candidate.id === slug);
     if (!app || app.status === "connected") return;
     if (app.kind === "connector") {
-      if (app.status === "idle") model.connector(app.connector)?.connect?.();
-    } else if (app.kind === "plugin" && model.canConnectApps()) void model.connectApp(app);
+      if (app.status !== "idle") return;
+      if (connectorOpensSetup(app)) openAppSetup(nav, app.id);
+      else model.connector(app.connector)?.connect?.();
+    } else if (app.kind === "x") nav.go({ kind: "app", id: app.id, setup: true });
+    else if (app.kind === "plugin" && model.canConnectApps()) void model.connectApp(app);
   };
 
   createEffect(
@@ -157,7 +166,13 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
 
   return (
     <>
-      <Marketplace model={controller.model} nav={nav} open={props.open} onOpenChange={props.onOpenChange} />
+      <Marketplace
+        model={controller.model}
+        nav={nav}
+        open={props.open}
+        onOpenChange={props.onOpenChange}
+        onBack={props.onBack}
+      />
       <Show when={controller.uninstalling()} keyed>
         {(plugin) => (
           <PluginUninstallDialog
@@ -221,6 +236,7 @@ export function MarketplaceModal(props: MarketplaceModalProps) {
             signInHostName={props.pluginSignInRelay ? props.pluginHostName : undefined}
             onCancelSignIn={controller.cancelSignIn}
             onCopySignInLink={props.pluginHostName ? undefined : controller.copySignInLink()}
+            onPasteSignInAddress={props.pluginHostName ? undefined : controller.pasteSignInAddress()}
             signInExtra={
               <>
                 <Show when={controller.signInHostPage()} keyed>

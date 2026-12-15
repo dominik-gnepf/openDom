@@ -150,6 +150,15 @@ export const STORY_SHARED_TABLES: SharedTable[] = [
 export const STORY_MODELS: ClientAgentModelOption[] = [
   {
     provider: "codex",
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    description: "Most capable and intuitive model.",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+    fastServiceTier: "priority",
+  },
+  {
+    provider: "codex",
     id: "gpt-6-luna",
     name: "GPT-6 Luna",
     description: "Fast and efficient for everyday agent work.",
@@ -719,6 +728,7 @@ export const STORY_HOST_STATUS: HostStatus = {
   apiOnline: true,
   remoteDesktopReady: true,
   remoteDesktopScreenRecordingDenied: false,
+  remoteDesktopNeedsX11Session: false,
   remoteDesktopUnattended: true,
   remoteDesktopActiveSessions: 1,
   remoteDesktopMaxSessions: 4,

@@ -84,7 +84,7 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
       onSend: (text, attachmentDraftIds, replyToMessageId) =>
         tabs.send(agentId, task.id, text, attachmentDraftIds, replyToMessageId),
       onStop: () => tasks.stopTask(agentId, task.id),
-      onRead: (messageId) => tasks.markTaskRead(agentId, task.id, messageId),
+      onRead: tasks.taskReadHandler(agentId, task.id),
       onRespondApproval: (decision, options) =>
         sideApproval ? input.onRespondApproval(sideApproval, decision, options) : Promise.resolve(false),
       get contextState() {
@@ -128,6 +128,8 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
       onMove: (id, index) => tabs.move(agentId, id, index),
       onArchive: (id) => void tabs.archive(agentId, id),
       onRestore: (id) => void tabs.restore(agentId, id),
+      olderArchived: tasks.olderArchived(agentId),
+      onShowOlderArchived: () => tasks.loadArchivedPage(agentId),
       onRename: editable ? (id, title) => void tabs.rename(agentId, id, title) : undefined,
       onDelete: editable ? (id) => void tabs.remove(agentId, id) : undefined,
     },
@@ -156,9 +158,7 @@ export function conversationThreads(input: ConversationThreadsInput): Conversati
     onStop: () => {
       if (open) tasks.stopTask(agentId, open.id);
     },
-    onRead: (messageId) => {
-      if (open) tasks.markTaskRead(agentId, open.id, messageId);
-    },
+    onRead: open ? tasks.taskReadHandler(agentId, open.id) : undefined,
     onRespondApproval: (decision, options) =>
       approval ? input.onRespondApproval(approval, decision, options) : Promise.resolve(false),
     get contextState() {

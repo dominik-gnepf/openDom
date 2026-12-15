@@ -1,4 +1,5 @@
 import {
+  type AgentTask,
   applyWorkflowFolderAction,
   EMPTY_WORKFLOW_FOLDERS,
   isWorkflowStepKind,
@@ -7,8 +8,12 @@ import {
   prunedWorkflowFolders,
   type StartWorkflowRunInput,
   WORKFLOW_AUTO_VERSION_INTERVAL_MS,
+  WORKFLOW_BUILDER_AGENT_ID,
+  WORKFLOW_FORMAT,
   WORKFLOW_MAX_VERSIONS,
   WORKFLOW_MEDIA_MODELS,
+  type WorkflowBuilderRuntime,
+  type WorkflowBuilderSession,
   type WorkflowDetail,
   type WorkflowFoldersSnapshot,
   type WorkflowGitHubCatalog,
@@ -31,6 +36,7 @@ import {
   workflowCatalogProvider,
   workflowFixedCatalogModel,
   workflowGitHubTriggerRepositories,
+  workflowGraphFormat,
 } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import { nextValidRoutineOccurrence } from "@openbot/team-client/routine-schedule";
@@ -207,17 +213,19 @@ export function mockWorkflows(
         {
           nodeId: node.id,
           type,
-          nextDueAt: type === "schedule" && node.schedule ? nextDue(node) : null,
+          nextDueAt: type === "schedule" && node.schedule && !pausedIds.has(id) ? nextDue(node) : null,
           webhookUrl: type === "webhook" && webhooks.has(`${id}/${node.id}`) ? `${PREVIEW_HOOKS}/${node.id}` : null,
         },
       ];
     });
+  const pausedIds = new Set<string>();
   const summaryOf = (id: string, title: string, graph: WorkflowGraph, updatedAt: string): WorkflowSummary => ({
     id,
     title,
     steps: graph.nodes.filter((node) => isWorkflowStepKind(node.kind)).length,
     updatedAt,
     lastRun: null,
+    ...(pausedIds.has(id) ? { paused: true } : {}),
   });
   const put = (id: string, title: string, graph: WorkflowGraph, revision: number, updatedAt = stamp()) => {
     const versions = records.get(id)?.versions ?? [];
@@ -226,6 +234,8 @@ export function mockWorkflows(
       graph: structuredClone(graph),
       revision,
       triggers: triggersOf(id, graph),
+      format: workflowGraphFormat(graph),
+      hostFormat: WORKFLOW_FORMAT,
     };
     records.set(id, { detail, versions });
     return detail;
@@ -479,8 +489,46 @@ export function mockWorkflows(
 
   let folders: WorkflowFoldersSnapshot = structuredClone(EMPTY_WORKFLOW_FOLDERS);
   const currentFolders = () => prunedWorkflowFolders(folders, new Set(records.keys()));
+  const builderTasks = new Map<string, AgentTask>();
+  let builderRuntime: WorkflowBuilderRuntime = { provider: "codex", model: "gpt-6-luna", reasoningEffort: "low" };
+  const builderSession = (workflowId: string): WorkflowBuilderSession => {
+    record(workflowId);
+    const task = builderTasks.get(workflowId);
+    return { agentId: WORKFLOW_BUILDER_AGENT_ID, ...builderRuntime, task: task ? structuredClone(task) : null };
+  };
+  const builderTask = (workflowId: string): AgentTask => {
+    const now = stamp();
+    const task: AgentTask = builderTasks.get(workflowId) ?? {
+      id: crypto.randomUUID(),
+      agentId: WORKFLOW_BUILDER_AGENT_ID,
+      threadId: crypto.randomUUID(),
+      origin: "user",
+      title: record(workflowId).detail.summary.title,
+      state: "idle",
+      outcome: null,
+      hold: null,
+      activeTurnId: null,
+      progress: null,
+      error: null,
+      queuedMessages: [],
+      createdAt: now,
+      updatedAt: now,
+      closedAt: null,
+    };
+    const updated = { ...task, updatedAt: now, closedAt: null };
+    builderTasks.set(workflowId, updated);
+    return structuredClone(updated);
+  };
   return {
+    builderOpen: async (input) => builderSession(input.workflowId),
+    builderSend: async (input) => builderTask(input.workflowId),
+    builderRuntime: async ({ workflowId, ...runtime }) => {
+      record(workflowId);
+      builderRuntime = runtime;
+      return builderSession(workflowId);
+    },
     folders: async () => structuredClone(currentFolders()),
+    setSpot: async () => undefined,
     folderAction: async (action) => {
       const current = currentFolders();
       const next = applyWorkflowFolderAction(current, action, { workflowIds: new Set(records.keys()) });
@@ -495,6 +543,7 @@ export function mockWorkflows(
     get: async (workflowId) => structuredClone(record(workflowId).detail),
     create: async (input) => {
       const id = crypto.randomUUID();
+      if (input.paused) pausedIds.add(id);
       const detail = put(id, input.title.trim(), input.graph ?? { nodes: [], edges: [], strokes: [] }, 0);
       emit(id);
       return structuredClone(detail);
@@ -504,6 +553,18 @@ export function mockWorkflows(
       const next = put(input.workflowId, input.title.trim(), detail.graph, detail.revision);
       emit(input.workflowId);
       return structuredClone(next.summary);
+    },
+    setPaused: async (input) => {
+      const { detail } = record(input.workflowId);
+      if (input.paused) pausedIds.add(input.workflowId);
+      else pausedIds.delete(input.workflowId);
+      const next = put(input.workflowId, detail.summary.title, detail.graph, detail.revision);
+      emit(input.workflowId);
+      return structuredClone(next.summary);
+    },
+    exportFile: async (workflowId) => {
+      record(workflowId);
+      return { saved: false, problem: null };
     },
     delete: async (workflowId) => {
       for (const step of steps.values()) if (step.workflowId === workflowId) stopStep(step);

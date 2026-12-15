@@ -12,10 +12,6 @@ import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { router } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import type { LucideIcon } from "lucide-react-native";
-import Cpu from "lucide-react-native/icons/cpu";
-import HardDrive from "lucide-react-native/icons/hard-drive";
-import MemoryStick from "lucide-react-native/icons/memory-stick";
 import { Pressable, View } from "react-native";
 import Svg, { Circle, G } from "react-native-svg";
 import { useCSSVariable } from "uniwind";
@@ -26,6 +22,7 @@ import { SettingsSection } from "@/features/settings/components/settings-content
 import { useMobileWorkspace } from "@/features/workspace/context/mobile-workspace-context";
 import { haptics } from "@/shared/lib/haptics";
 import { type MobileText, useText } from "@/shared/lib/text";
+import { Cpu, HardDrive, MemoryStick, type OpenBotIcon } from "@/shared/ui/icons";
 
 const RING_SIZE = 36;
 const RING_STROKE = 2.5;
@@ -37,7 +34,7 @@ const METRIC_LABELS = {
   disk: "mobile.server.machine.disk",
 } as const satisfies Record<MachineMetric, MobileTextKey>;
 
-const METRIC_ICONS: Record<MachineMetric, LucideIcon> = { cpu: Cpu, memory: MemoryStick, disk: HardDrive };
+const METRIC_ICONS: Record<MachineMetric, OpenBotIcon> = { cpu: Cpu, memory: MemoryStick, disk: HardDrive };
 
 const METRIC_ORDER = ["cpu", "memory", "disk"] as const satisfies readonly MachineMetric[];
 
@@ -77,6 +74,7 @@ export function MachineUsageSummary({ serverId }: { serverId: string }) {
             key={metric}
             metrics={metrics}
             metric={metric}
+            hostedPlan={planGb !== null}
             onPress={metric === "disk" ? openStorage : undefined}
           />
         ))}
@@ -88,10 +86,12 @@ export function MachineUsageSummary({ serverId }: { serverId: string }) {
 function MachineMetricItem({
   metrics,
   metric,
+  hostedPlan,
   onPress,
 }: {
   metrics: MachineMetrics;
   metric: MachineMetric;
+  hostedPlan: boolean;
   onPress: (() => void) | undefined;
 }) {
   const text = useText();
@@ -99,7 +99,7 @@ function MachineMetricItem({
   const tone = machineMetricTone(percent, machineAlertLevel(DEFAULT_MACHINE_ALERT_SETTINGS, metric));
   const name = text.t(METRIC_LABELS[metric]);
   const percentText = percent === null ? text.t("mobile.server.machine.unknown") : text.format.percent(percent / 100);
-  const detail = metricDetail(metrics, metric, text);
+  const detail = metricDetail(metrics, metric, hostedPlan, text);
   const content = (
     <>
       <MachineMetricRing metric={metric} percent={percent ?? 0} tone={tone} />
@@ -139,7 +139,12 @@ function MachineMetricItem({
   );
 }
 
-function metricDetail(metrics: MachineMetrics, metric: MachineMetric, { t, format }: MobileText): string {
+function metricDetail(
+  metrics: MachineMetrics,
+  metric: MachineMetric,
+  hostedPlan: boolean,
+  { t, format }: MobileText,
+): string {
   if (metric === "cpu") {
     const cores = metrics.cpuMillicores / 1000;
     return t("mobile.server.machine.cores", {
@@ -150,7 +155,8 @@ function metricDetail(metrics: MachineMetrics, metric: MachineMetric, { t, forma
   if (metric === "disk") {
     const { diskUsedBytes: used, diskTotalBytes: total } = metrics;
     if (used === null || total === null) return t("mobile.server.machine.unknown");
-    return t("mobile.server.machine.sizeDetail", { used: format.fileSize(used), total: format.fileSize(total) });
+    const size = hostedPlan ? format.fileSize : format.diskSize;
+    return t("mobile.server.machine.sizeDetail", { used: size(used), total: size(total) });
   }
   const { memoryTotalBytes: total, memoryAvailableBytes: free } = metrics;
   if (total === null || free === null) return t("mobile.server.machine.unknown");
@@ -200,7 +206,7 @@ function MachineMetricRing({
           <RingArc center={center} radius={radius} stroke={RING_STROKE} color={color} percent={percent} />
         </G>
       </Svg>
-      <Icon size={ICON_SIZE} color={color} strokeWidth={1.75} />
+      <Icon size={ICON_SIZE} color={color} />
     </View>
   );
 }

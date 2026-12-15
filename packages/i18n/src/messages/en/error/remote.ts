@@ -15,6 +15,8 @@ export const messages = defineMessages("error.remote", {
   "error.remote.testPanelFailed": "The host could not open the test panel.",
   "error.remote.sessionCapacity": "The host already has four active sessions.",
   "error.remote.linuxNeedsX11": "Remote desktop on Linux needs an X11 session. Wayland is not supported.",
+  "error.remote.macosUpdateRequired":
+    "Remote desktop needs macOS {version} or later on the host. Update macOS on the host, then try again.",
   "error.remote.runtimeMissing":
     "The Sunshine and Moonlight Web runtime is missing or is not supported on this host. Install the full OpenBot release on a Mac, a Windows x64 host or a Linux x64 host, then restart OpenBot.",
   "error.remote.testActive": "A remote desktop test is active. Try again when it ends.",
@@ -22,12 +24,16 @@ export const messages = defineMessages("error.remote", {
     "The host has not allowed OpenBot to record its screen. Grant screen recording on the host, then try again.",
   "error.remote.windowsSessionDisconnected":
     "The Windows session on the host is disconnected, so it has no screen to share. Sign in to Windows at the screen of the host, then try again.",
+  "error.remote.windowsCaptureDenied":
+    "Windows on the host does not let OpenBot record its screen. Unlock Windows at the screen of the host and close any administrator prompt, then try again. If this continues, restart the host.",
   "error.remote.macScreenLocked":
     "The Mac is locked, so it cannot share its screen. Unlock the Mac at its screen, then try again.",
   "error.remote.streamTooSlowLowerQuality":
     "The connection to the host is too slow for the picture. Try again: the next connection uses a lower quality.",
   "error.remote.streamTooSlow":
     "The connection to the host is too slow for the picture. Use a faster network, then try again.",
+  "error.remote.noPictureSwitchEncoder":
+    "The host did not send a picture. Try again: the next connection uses a video setting that works on more computers.",
   "error.remote.teamSessionExpired": "The team session has expired.",
   "error.remote.finishTestBeforeSwitch": "Finish the remote desktop test before switching displays.",
   "error.remote.displayNotFound": "Remote display not found.",
@@ -88,7 +94,13 @@ export const messages = defineMessages("error.remote", {
     "OpenBot cannot verify this server because its security key is missing or changed. Ask the server owner to check the server.",
   "error.remote.connectionNotStarted":
     "OpenBot could not start the connection to this server. If this continues, quit OpenBot and open it again.",
-  "error.remote.hostDidNotConnect": "The WebRTC host did not connect.",
+  "error.remote.connectionServiceUnreachable":
+    "This computer cannot reach the OpenBot connection service. Check its internet connection. OpenBot connects again automatically.",
+  "error.remote.deviceConnectionServiceUnreachable":
+    "This device cannot reach the OpenBot connection service. Check its internet connection and VPN. OpenBot connects again automatically.",
+  "error.remote.serverAnswerTimeout": "The server did not answer in time. OpenBot connects again automatically.",
+  "error.remote.signInConnectionClosed":
+    "The connection to the server closed during sign-in. If this continues, make sure that the date and time are correct on the server and on this device.",
   "error.remote.connectionCancelled": "The remote connection was cancelled.",
   "error.remote.hostDisconnected":
     "The connection to the server was lost. Check whether the action finished, then try again.",
@@ -97,6 +109,8 @@ export const messages = defineMessages("error.remote", {
   "error.remote.fileTransportIsStopped": "The WebRTC file transport is stopped.",
   "error.remote.fileTooLarge": "The file is larger than 100 MB.",
   "error.remote.fileSetTooLarge": "The active file set is larger than 250 MB.",
+  "error.remote.fileSetBusy":
+    "Too many large files are moving at the same time. Wait until they finish, then try again.",
   "error.remote.fileTransferTimeout": "The WebRTC file transfer timed out.",
   "error.remote.fileTransferFailed": "The WebRTC file transfer failed.",
   "error.remote.fileResumeFailed": "The WebRTC file transfer could not resume before its deadline.",
@@ -217,6 +231,14 @@ export const messages = defineMessages("error.remote", {
   "error.remote.serverNotLoaded": "OpenBot could not load the server. Try again.",
   "error.remote.localServerNotStarted":
     "The server on this computer did not start. Try again. If it does not start, restart OpenBot on this computer.",
+  "error.remote.restoreConflict":
+    "Some server files are missing or have changed. OpenBot cannot restore the server safely.",
+  "error.remote.localServerShared":
+    "Another account uses this local workspace. OpenBot cannot delete it from this account.",
+  "error.remote.localServerCleanupPending":
+    "OpenBot could not move all server files. It will try again the next time it starts.",
+  "error.remote.localServerBusy":
+    "Wait for agents, workflows and file transfers on this computer to finish. Then try again.",
   "error.remote.localServerNotFound": "This server is not on this computer.",
   "error.remote.localServerAccountRemovalFailed":
     "The server is deleted on its computer, but the account still lists it. Delete it again to remove it from the account.",

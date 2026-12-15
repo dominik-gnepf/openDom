@@ -1,5 +1,5 @@
 import type { ConversationMessage, QueueDelivery } from "@openbot/contracts/ipc";
-import { markdownPreviewText } from "@openbot/contracts/markdown-preview-text";
+import { markdownPreviewSource, markdownPreviewText } from "@openbot/contracts/markdown-preview-text";
 import type { MobileAgentWait } from "@/features/workspace/model/agent-activity";
 
 export type AwaitingReplyState = "asked" | "working" | "replied" | "failed";
@@ -19,7 +19,9 @@ export function awaitingReplies(
   waits: Readonly<Record<string, MobileAgentWait>> = {},
 ): AwaitingReply[] {
   const lastUserIndex = messages.findLastIndex((message) => message.author === "user");
+  const lastRequestIndex = lastRequestIndexByRecipient(messages);
   const rows: AwaitingReply[] = [];
+  const waitHolders = new Map<string, AwaitingReply>();
   const shown = new Set<string>();
   messages.forEach((message, index) => {
     const exchange = message.exchange;
@@ -45,11 +47,21 @@ export function awaitingReplies(
         continue;
       }
       const state = deliveryState(delivery.status);
-      if (!state || (state === "failed" && index < lastUserIndex)) continue;
-      const wait = state === "failed" ? null : (waits[delivery.recipientAgentId] ?? null);
-      rows.push({ id, agentId: delivery.recipientAgentId, state, preview: null, deliveryId: null, wait });
+      const superseded = index < lastUserIndex || index < (lastRequestIndex.get(delivery.recipientAgentId) ?? index);
+      if (!state || (state === "failed" && superseded)) continue;
+      const row: AwaitingReply = {
+        id,
+        agentId: delivery.recipientAgentId,
+        state,
+        preview: null,
+        deliveryId: null,
+        wait: null,
+      };
+      rows.push(row);
+      if (state !== "failed") claimWait(waitHolders, row);
     }
   });
+  for (const [agentId, row] of waitHolders) row.wait = waits[agentId] ?? null;
   for (const reply of replies) {
     if (shown.has(reply.id) || reply.sender.kind !== "agent") continue;
     rows.push({
@@ -64,6 +76,21 @@ export function awaitingReplies(
   return [...rows.filter((row) => row.wait), ...rows.filter((row) => !row.wait)];
 }
 
+function claimWait(holders: Map<string, AwaitingReply>, row: AwaitingReply): void {
+  const held = holders.get(row.agentId);
+  if (!held || row.state === "working" || held.state !== "working") holders.set(row.agentId, row);
+}
+
+function lastRequestIndexByRecipient(messages: readonly ConversationMessage[]): Map<string, number> {
+  const last = new Map<string, number>();
+  messages.forEach((message, index) => {
+    const exchange = message.exchange;
+    if (exchange?.direction !== "outgoing" || exchange.expectsReply === false) return;
+    for (const delivery of exchange.deliveries) last.set(delivery.recipientAgentId, index);
+  });
+  return last;
+}
+
 function deliveryState(status: QueueDelivery["status"]): Exclude<AwaitingReplyState, "replied"> | null {
   if (status === "queued") return "asked";
   if (status === "starting" || status === "running") return "working";
@@ -73,6 +100,6 @@ function deliveryState(status: QueueDelivery["status"]): Exclude<AwaitingReplySt
 
 function replyPreview(reply: QueueDelivery): string {
   const result = /^\s*Result:[ \t]*(.*?)(?=^\s*Evidence:|(?![\s\S]))/imsu.exec(reply.text)?.[1]?.trim();
-  const text = markdownPreviewText(result || reply.text);
+  const text = markdownPreviewText(markdownPreviewSource(result || reply.text));
   return text || reply.attachments.map((file) => file.name).join(", ");
 }

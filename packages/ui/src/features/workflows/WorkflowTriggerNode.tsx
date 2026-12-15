@@ -19,16 +19,27 @@ import { createSignal, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { RoutineSchedulePicker } from "../conversation/RoutineSchedulePicker";
 import { RoutineWebhookSecretField } from "../conversation/RoutineWebhookEndpoint";
+import { AnswerAction, AnswerProblems } from "./workflow-answer-parts";
 import { useBoard } from "./workflow-board";
 import { DISCORD_TRIGGER_DEFAULTS, DiscordIcon, DiscordTriggerRows } from "./workflow-discord-parts";
+import { EmailIcon, EmailTriggerRows, emailTriggerDefaults } from "./workflow-email-parts";
 import { GITHUB_TRIGGER_DEFAULTS, GitHubIcon, GitHubTriggerRows, useGitHubTriggerReady } from "./workflow-github-parts";
-import { newTriggerSchedule, stableJson } from "./workflow-history";
+import { knownTimeZone, localTimeZone, newTriggerSchedule, stableJson } from "./workflow-history";
 import { type Choice, NodeShell, NodeToolbar, oneOf, useField, useLocked, useStepRun } from "./workflow-node-parts";
 import { PlaceRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 import { SLACK_TRIGGER_DEFAULTS, SlackIcon, SlackTriggerRows } from "./workflow-slack-parts";
 import { TELEGRAM_TRIGGER_DEFAULTS, TelegramIcon, TelegramTriggerRows } from "./workflow-telegram-parts";
 
-type TriggerType = "schedule" | "manual" | "webhook" | "message" | "github" | "discord" | "telegram" | "slack";
+type TriggerType =
+  | "schedule"
+  | "manual"
+  | "webhook"
+  | "message"
+  | "github"
+  | "discord"
+  | "telegram"
+  | "slack"
+  | "email";
 
 const TRIGGERS = (t: AppTranslate): readonly Choice<TriggerType>[] => [
   {
@@ -51,6 +62,7 @@ const TRIGGERS = (t: AppTranslate): readonly Choice<TriggerType>[] => [
   { value: "discord", label: t("workflow.trigger.type.discord"), icon: () => <DiscordIcon /> },
   { value: "telegram", label: t("workflow.trigger.type.telegram"), icon: () => <TelegramIcon /> },
   { value: "slack", label: t("workflow.trigger.type.slack"), icon: () => <SlackIcon /> },
+  { value: "email", label: t("workflow.trigger.type.email"), icon: () => <EmailIcon /> },
 ];
 
 const TRIGGER_TYPES: readonly TriggerType[] = [
@@ -62,9 +74,10 @@ const TRIGGER_TYPES: readonly TriggerType[] = [
   "discord",
   "telegram",
   "slack",
+  "email",
 ];
 
-const HOST_TYPES: readonly TriggerType[] = ["github", "discord", "telegram", "slack"];
+const HOST_TYPES: readonly TriggerType[] = ["github", "discord", "telegram", "slack", "email"];
 
 const TRIGGER_DEFAULTS: Partial<Record<TriggerType, Record<string, string>>> = {
   github: GITHUB_TRIGGER_DEFAULTS,
@@ -90,7 +103,7 @@ export function TriggerNode(props: {
     oneOf(TRIGGER_TYPES),
   );
   const chooseTrigger = (value: TriggerType) => {
-    const defaults = TRIGGER_DEFAULTS[value];
+    const defaults = value === "email" ? emailTriggerDefaults(board.catalogs().email ?? []) : TRIGGER_DEFAULTS[value];
     const fromOther = trigger() !== value && HOST_TYPES.includes(trigger());
     if (!defaults || (board.field(props.id, "event") !== undefined && !fromOther)) return setTrigger(value);
     board.setFields(props.id, { trigger: value, ...defaults });
@@ -136,16 +149,19 @@ export function TriggerNode(props: {
     if (isGitHub()) return board.github()?.runLastEvent(props.id);
     return board.runFrom ? board.runFrom(props.id) : run.start();
   };
-  const nextRun = () =>
-    props.nextRun
-      ? format.date(new Date(props.nextRun), {
-          weekday: "short",
-          day: "numeric",
-          month: "short",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : undefined;
+  const nextRun = () => {
+    if (!props.nextRun) return undefined;
+    const timeZone = knownTimeZone(board.field(props.id, "timezone"));
+    const shown = timeZone && timeZone !== localTimeZone() ? timeZone : undefined;
+    return format.date(new Date(props.nextRun), {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      ...(shown ? { timeZone: shown, timeZoneName: "short" } : {}),
+    });
+  };
   return (
     <NodeShell
       action={
@@ -167,7 +183,13 @@ export function TriggerNode(props: {
       kind="trigger"
       output="text"
       style={{ "--wfn-width": "320px" }}
-      toolbar={<NodeToolbar id={props.id} name={t("workflow.trigger.name")} locked={locked()} onLock={setLocked} />}
+      toolbar={
+        <NodeToolbar id={props.id} name={t("workflow.trigger.name")} locked={locked()} onLock={setLocked}>
+          <Show when={trigger() === "webhook"}>
+            <AnswerAction id={props.id} field="answer" locked={locked()} />
+          </Show>
+        </NodeToolbar>
+      }
     >
       <SettingRows
         head={
@@ -234,6 +256,9 @@ export function TriggerNode(props: {
             </div>
           </Show>
         </Show>
+        <Show when={trigger() === "webhook"}>
+          <AnswerProblems id={props.id} />
+        </Show>
         <Show when={trigger() === "message"}>
           <PlaceRow
             id={props.id}
@@ -253,6 +278,9 @@ export function TriggerNode(props: {
         </Show>
         <Show when={trigger() === "slack"}>
           <SlackTriggerRows id={props.id} locked={locked()} />
+        </Show>
+        <Show when={trigger() === "email"}>
+          <EmailTriggerRows id={props.id} locked={locked()} />
         </Show>
       </SettingRows>
     </NodeShell>

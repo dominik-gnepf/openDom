@@ -54,6 +54,7 @@ import {
   IconButton,
   Input,
   Pencil,
+  Plus,
   Popover,
   RotateCcw,
   Select,
@@ -67,6 +68,7 @@ import {
   SlidingTabs,
   Switch,
   Text,
+  toast,
 } from "@openbot/ui";
 import { normalizeAvatarFile } from "@openbot/ui/avatar-image";
 import {
@@ -119,7 +121,9 @@ import {
 import { useText } from "../../text";
 import { avatarColorChoiceLabel } from "../agents/avatar-hue-label";
 import { SERVER_NOTIFICATION_LEVEL_LABELS } from "../servers/ServerActionItems";
+import { AgentVoiceRows } from "../settings/AgentVoiceSelect";
 import { AgentChatColorRow } from "../settings/ChatColorSetting";
+import { AgentDeleteDialog } from "./AgentDeleteDialog";
 import { AgentDeleteHistoryDialog } from "./AgentDeleteHistoryDialog";
 import { type AgentFolderCalls, AgentFoldersPage, AgentFoldersRow, createAgentFolders } from "./AgentFolders";
 import { AgentNewChatDialog } from "./AgentNewChatDialog";
@@ -131,7 +135,7 @@ import {
   revealSettingRow,
   waitForSettingRow,
 } from "./agent-setting-links";
-import { BackupModelsPage } from "./BackupModels";
+import { type BackupModelPicker, BackupModelsPage } from "./BackupModels";
 
 export interface AgentRuntimeSettings {
   provider: AgentProviderId;
@@ -156,6 +160,7 @@ export interface AgentSettingsPanelProps {
   newChatEditable?: boolean;
   quickAcknowledgementEditable?: boolean;
   builtinMemoryEditable?: boolean;
+  voiceEditable?: boolean;
   fastMode?: boolean | undefined;
   ultrafast?: boolean | undefined;
   onFastModeChange?: ((fastMode: boolean, ultrafast: boolean) => void) | undefined;
@@ -164,6 +169,7 @@ export interface AgentSettingsPanelProps {
   busyMessageModeEditable?: boolean;
   busyMessageDefaultIsHost?: boolean;
   backupModelsEditable?: boolean;
+  backupModelEffortEditable?: boolean;
   folders?: AgentFolderCalls | undefined;
   usageLimited?: ((choice: AgentModelChoice) => boolean) | undefined;
   providerFailed?: ((choice: AgentModelChoice) => boolean) | undefined;
@@ -197,6 +203,7 @@ export interface AgentSettingsPanelProps {
   onUnshownSaveError?: ((message: string) => void) | undefined;
   onStartNewChat?: (() => Promise<void>) | undefined;
   onDeleteHistory?: (() => Promise<void>) | undefined;
+  onDeleteAgent?: ((agentId: string) => Promise<void>) | undefined;
 }
 
 export interface AgentBrowserProfileOptions {
@@ -269,6 +276,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
   const agentDefaults = () => props.agentDefaults ?? DEFAULT_AGENT_DEFAULTS;
   const [newChatOpen, setNewChatOpen] = createSignal(false);
   const [deleteHistoryOpen, setDeleteHistoryOpen] = createSignal(false);
+  const [agentToDelete, setAgentToDelete] = createSignal<AgentProfile | null>(null);
   const [draft, setDraft] = createStore<AgentSettingsDraft>({
     avatar: {
       hue: null,
@@ -855,6 +863,19 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
     }
   }
 
+  const backupModelPicker = (): BackupModelPicker | undefined => {
+    if (!props.backupModelEffortEditable) return undefined;
+    return {
+      agentStatus: props.agentStatus,
+      modelOptions: props.modelOptions,
+      followedEffort: props.agent.usageLimitReturn?.reasoningEffort ?? draft.runtime.reasoningEffort,
+      runtimeStatuses: props.providerRuntimeStatuses,
+      customProviders: props.customProviders,
+      customAgents: props.customAgents,
+      workspaceOnly: workspaceAccessEnforced(props.agent),
+    };
+  };
+
   const ownModel = (): AgentModelChoice =>
     props.agent.usageLimitReturn ?? {
       provider: draft.runtime.provider,
@@ -1073,14 +1094,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                       onClick={() => avatarFileInput?.click()}
                     >
                       <span class="avatar-image-upload-preview">
-                        <Show
-                          when={avatarUrl()}
-                          fallback={
-                            <svg aria-hidden="true" viewBox="0 0 24 24">
-                              <path d="M12 5v14M5 12h14" />
-                            </svg>
-                          }
-                        >
+                        <Show when={avatarUrl()} fallback={<Plus />}>
                           <AgentAvatar
                             seed={draft.avatar.seed}
                             hue={draft.avatar.hue}
@@ -1358,6 +1372,15 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                   />
                 )}
               </Show>
+              <Show when={props.voiceEditable && props.agent.id} keyed>
+                {(agentId) => (
+                  <AgentVoiceRows
+                    value={props.agent}
+                    onLiveChange={(liveVoice) => void saveAgentPatch({ liveVoice }, agentId)}
+                    onSpokenChange={(spokenVoice) => void saveAgentPatch({ spokenVoice }, agentId)}
+                  />
+                )}
+              </Show>
               {props.links}
               <SettingsLinkGroup inset title={t("agentSettings.groups.rules")}>
                 <SettingsLinkRow
@@ -1499,7 +1522,9 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                   providers: props.agentStatus.providers,
                   limited: props.usageLimited,
                   failed: props.providerFailed,
+                  workspaceOnly: workspaceAccessEnforced(props.agent),
                 }}
+                picker={backupModelPicker()}
                 onChange={(next) => void saveBackupModels(next)}
               />
             </Show>
@@ -1572,8 +1597,13 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                     type="button"
                     aria-label={t("agentSettings.newChat.confirm")}
                     aria-haspopup="dialog"
-                    disabled={props.working}
-                    onClick={() => setNewChatOpen(true)}
+                    onClick={() => {
+                      if (props.working) {
+                        toast.info(t("agentSettings.newChat.busy"), { id: "agent-new-chat-busy" });
+                        return;
+                      }
+                      setNewChatOpen(true);
+                    }}
                   >
                     {t("agentSettings.newChat.button")}
                   </Button>
@@ -1656,6 +1686,23 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
                   </div>
                 )}
               </Show>
+              <Show when={props.onDeleteAgent}>
+                <div class="agent-settings-notifications">
+                  <div>
+                    <strong>{t("agentSettings.deleteAgent.title")}</strong>
+                    <span>{t("agentSettings.deleteAgent.description")}</span>
+                  </div>
+                  <Button
+                    variant="destructive"
+                    type="button"
+                    aria-label={t("agentSettings.deleteAgent.title")}
+                    aria-haspopup="dialog"
+                    onClick={() => setAgentToDelete({ ...props.agent })}
+                  >
+                    {t("agentSettings.deleteAgent.button")}
+                  </Button>
+                </div>
+              </Show>
             </Show>
             <Show when={draft.saveError}>
               {(message) => (
@@ -1684,6 +1731,15 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
               open={deleteHistoryOpen()}
               onClose={() => setDeleteHistoryOpen(false)}
               remove={() => remove()()}
+            />
+          )}
+        </Show>
+        <Show when={props.onDeleteAgent && agentToDelete()}>
+          {(agent) => (
+            <AgentDeleteDialog
+              agent={agent()}
+              onClose={() => setAgentToDelete(null)}
+              remove={() => props.onDeleteAgent?.(agent().id) ?? Promise.resolve()}
             />
           )}
         </Show>

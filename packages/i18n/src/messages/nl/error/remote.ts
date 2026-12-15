@@ -17,6 +17,8 @@ export const messages = {
   "error.remote.sessionCapacity": "De host heeft al vier actieve sessies.",
   "error.remote.linuxNeedsX11":
     "Extern bureaublad op Linux heeft een X11-sessie nodig. Wayland wordt niet ondersteund.",
+  "error.remote.macosUpdateRequired":
+    "Extern bureaublad heeft macOS {version} of nieuwer nodig op de host. Werk macOS op de host bij en probeer het opnieuw.",
   "error.remote.runtimeMissing":
     "De runtime van Sunshine en Moonlight Web ontbreekt of wordt niet ondersteund op deze host. Installeer de volledige release van OpenBot op een Mac, een Windows x64-host of een Linux x64-host en start OpenBot opnieuw.",
   "error.remote.testActive": "Er loopt een test van extern bureaublad. Probeer het opnieuw als die klaar is.",
@@ -24,12 +26,16 @@ export const messages = {
     "De host heeft OpenBot niet toegestaan het scherm op te nemen. Geef toestemming voor schermopname op de host en probeer het opnieuw.",
   "error.remote.windowsSessionDisconnected":
     "De Windows-sessie op de host is verbroken, dus er is geen scherm om te delen. Meld je aan bij Windows op het scherm van de host en probeer het opnieuw.",
+  "error.remote.windowsCaptureDenied":
+    "Windows op de host laat OpenBot het scherm niet opnemen. Ontgrendel Windows op het scherm van de host, sluit elke beheerdersprompt en probeer het opnieuw. Blijft het probleem, start de host dan opnieuw op.",
   "error.remote.macScreenLocked":
     "De Mac is vergrendeld en kan zijn scherm dus niet delen. Ontgrendel de Mac op zijn scherm en probeer het opnieuw.",
   "error.remote.streamTooSlowLowerQuality":
     "De verbinding met de host is te traag voor het beeld. Probeer het opnieuw: de volgende verbinding gebruikt een lagere kwaliteit.",
   "error.remote.streamTooSlow":
     "De verbinding met de host is te traag voor het beeld. Gebruik een sneller netwerk en probeer het opnieuw.",
+  "error.remote.noPictureSwitchEncoder":
+    "De host heeft geen beeld gestuurd. Probeer het opnieuw: de volgende verbinding gebruikt een video-instelling die op meer computers werkt.",
   "error.remote.teamSessionExpired": "De teamsessie is verlopen.",
   "error.remote.finishTestBeforeSwitch": "Rond de test van extern bureaublad af voordat je van beeldscherm wisselt.",
   "error.remote.displayNotFound": "Extern beeldscherm niet gevonden.",
@@ -94,7 +100,13 @@ export const messages = {
     "OpenBot kan deze server niet controleren, omdat de beveiligingssleutel ontbreekt of is gewijzigd. Vraag de eigenaar van de server om de server te controleren.",
   "error.remote.connectionNotStarted":
     "OpenBot kon de verbinding met deze server niet starten. Als dit blijft gebeuren, sluit OpenBot af en open het opnieuw.",
-  "error.remote.hostDidNotConnect": "De WebRTC-host heeft geen verbinding gemaakt.",
+  "error.remote.connectionServiceUnreachable":
+    "Deze computer kan de verbindingsdienst van OpenBot niet bereiken. Controleer de internetverbinding. OpenBot verbindt automatisch opnieuw.",
+  "error.remote.deviceConnectionServiceUnreachable":
+    "Dit apparaat kan de verbindingsdienst van OpenBot niet bereiken. Controleer de internetverbinding en de vpn. OpenBot verbindt automatisch opnieuw.",
+  "error.remote.serverAnswerTimeout": "De server heeft niet op tijd geantwoord. OpenBot verbindt automatisch opnieuw.",
+  "error.remote.signInConnectionClosed":
+    "De verbinding met de server is tijdens het inloggen verbroken. Gebeurt dit vaker, controleer dan de datum en tijd op de server en op dit apparaat.",
   "error.remote.connectionCancelled": "De externe verbinding is geannuleerd.",
   "error.remote.hostDisconnected":
     "De verbinding met de server is verbroken. Controleer of de actie is voltooid en probeer het dan opnieuw.",
@@ -103,6 +115,8 @@ export const messages = {
   "error.remote.fileTransportIsStopped": "Het WebRTC-bestandstransport is gestopt.",
   "error.remote.fileTooLarge": "Het bestand is groter dan 100 MB.",
   "error.remote.fileSetTooLarge": "De actieve set bestanden is groter dan 250 MB.",
+  "error.remote.fileSetBusy":
+    "Er worden te veel grote bestanden tegelijk overgezet. Wacht tot ze klaar zijn en probeer het dan opnieuw.",
   "error.remote.fileTransferTimeout": "De WebRTC-bestandsoverdracht duurde te lang.",
   "error.remote.fileTransferFailed": "De WebRTC-bestandsoverdracht is mislukt.",
   "error.remote.fileResumeFailed": "De WebRTC-bestandsoverdracht kon niet op tijd worden hervat.",
@@ -227,6 +241,14 @@ export const messages = {
   "error.remote.serverNotLoaded": "OpenBot kon de server niet laden. Probeer het opnieuw.",
   "error.remote.localServerNotStarted":
     "De server op deze computer is niet gestart. Probeer het opnieuw. Start hij niet, start OpenBot dan opnieuw op deze computer.",
+  "error.remote.restoreConflict":
+    "Sommige serverbestanden ontbreken of zijn gewijzigd. OpenBot kan de server niet veilig herstellen.",
+  "error.remote.localServerShared":
+    "Een ander account gebruikt deze lokale werkruimte. OpenBot kan deze niet vanuit dit account verwijderen.",
+  "error.remote.localServerCleanupPending":
+    "OpenBot kon niet alle serverbestanden verplaatsen en probeert het bij de volgende start opnieuw.",
+  "error.remote.localServerBusy":
+    "Wacht tot de agents, workflows en bestandsoverdrachten op deze computer klaar zijn. Probeer het dan opnieuw.",
   "error.remote.localServerAccountRemovalFailed":
     "De server is op zijn computer verwijderd, maar het account toont hem nog. Verwijder hem opnieuw om hem uit het account te halen.",
 } as const satisfies PartialTranslation<typeof source>;

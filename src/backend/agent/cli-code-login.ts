@@ -3,6 +3,7 @@ import { pasteCodeSignInSupported } from "@openbot/contracts/agent-providers";
 import { sourceText } from "@openbot/i18n/source";
 import { registerSecretValue } from "@openbot/logging";
 import { Deferred, Effect, Fiber, Option, Schema } from "effect";
+import { googleSignInPageWithChooser } from "../acp-sign-in";
 import { shellQuote } from "../automation-command";
 import { cliSpawnTarget } from "../cli";
 import { stopProcessTree } from "../windows-process-tree";
@@ -31,12 +32,13 @@ export const startCliCodeLogin = Effect.fnUntraced(function* (options: {
   env: Record<string, string>;
   timeoutMs: number;
   closeInput?: boolean;
+  pipedInput?: boolean;
   savedSignIn?: Effect.Effect<string | null>;
   platform?: NodeJS.Platform;
 }) {
   const platform = options.platform ?? process.platform;
   const command = yield* Effect.try({
-    try: () => (options.flow === "paste" ? terminalCommand(platform, options.argv) : null),
+    try: () => (options.flow === "paste" && !options.pipedInput ? terminalCommand(platform, options.argv) : null),
     catch: (cause) => new CliCodeLoginFailed({ cause }),
   });
   const watch = yield* watchSavedSignIn(options.savedSignIn);
@@ -100,7 +102,7 @@ export const startCliCodeLogin = Effect.fnUntraced(function* (options: {
       registerSecretValue(value);
       if (!child.stdin || child.exitCode !== null) throw new Error(sourceText("error.provider.codeLoginNotWaiting"));
       submitted = true;
-      child.stdin.write(`${value}\r`);
+      child.stdin.write(`${value}${options.pipedInput ? "\n" : "\r"}`);
     },
   } satisfies CliCodeLogin;
 });
@@ -195,7 +197,7 @@ function parseCliCodePrompt(flow: CliCodePrompt["flow"], output: string): CliCod
     return null;
   }
   if (flow === "paste") {
-    return /paste code/i.test(text) ? { flow, verificationUrl: parsed.href } : null;
+    return /paste (?:the authorization )?code/i.test(text) ? { flow, verificationUrl: pastePage(parsed) } : null;
   }
   if (flow === "link") return { flow, verificationUrl: parsed.href };
   const userCode = codeAfterConfirmLine(text) ?? codeOnEnterLine(text);
@@ -208,6 +210,14 @@ function parseCliCodePrompt(flow: CliCodePrompt["flow"], output: string): CliCod
     verificationUrl: base.href,
     verificationUrlComplete: parsed.search ? parsed.href : null,
   };
+}
+
+function pastePage(url: URL): string {
+  const googlePage = googleSignInPageWithChooser(url);
+  if (googlePage === null) return url.href;
+  registerSecretValue(url.href);
+  registerSecretValue(googlePage);
+  return googlePage;
 }
 
 function codeAfterConfirmLine(text: string): string | null {

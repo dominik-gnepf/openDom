@@ -6,7 +6,9 @@ import {
   TEAM_PROTOCOL_V2_MAX_FILE_BYTES,
 } from "@openbot/contracts/team-protocol/v2";
 import { sourceText } from "@openbot/i18n/source";
-import { Deferred, Effect, Schema } from "effect";
+import { Deferred, Effect, Schema, Semaphore } from "effect";
+import { base64ToBytes } from "./base64";
+import { clientRuntime } from "./client-runtime";
 
 export class FileTransferError extends Schema.TaggedError<FileTransferError>()("FileTransferError", {
   message: Schema.String,
@@ -29,6 +31,8 @@ export type RemoteFileUpload = {
   file?: { ref: string; size: number };
 };
 
+export type RemoteFileUploadSource = RemoteFileUpload & { bytes?: Uint8Array<ArrayBuffer> };
+
 export type RemoteFileReader = {
   digest: (ref: string) => Effect.Effect<string, FileTransferError>;
   read: (ref: string, offset: number, length: number) => Effect.Effect<Uint8Array, FileTransferError>;
@@ -38,48 +42,61 @@ const CHUNK_BYTES = 60 * 1024;
 const FILE_PART_BYTES = 16 * CHUNK_BYTES;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-const MINIMUM_UPLOAD_RATE = 256;
+const UPLOAD_IDLE_MS = 60_000;
+
+type PendingUpload = {
+  acknowledged: (receivedThrough: number) => void;
+  reject: (error: Error) => void;
+  error: Error | null;
+};
 
 export function createRemoteFileSender<E, R>(
   send: (data: string | ArrayBuffer) => Effect.Effect<void, E, R>,
   createId: () => string,
   reader?: RemoteFileReader,
 ) {
-  const pending = new Map<string, { opened: () => void; reject: (error: Error) => void; error: Error | null }>();
+  const pending = new Map<string, PendingUpload>();
+  let generation = 0;
+  const uploadTurn = Semaphore.makeUnsafe(1);
   const sendFrame = (data: string | ArrayBuffer) => send(data).pipe(Effect.mapError(fileTransferError));
-  const upload = Effect.fn("RemoteFileSender.upload")(function* (
-    input: RemoteFileUpload,
+  const transfer = Effect.fnUntraced(function* (
+    input: RemoteFileUploadSource,
     onProgress?: (sent: number, total: number) => void,
   ) {
-    const busy = () => new FileTransferError({ message: sourceText("error.remote.attachmentBusy") });
-    if (pending.size !== 0) return yield* busy();
+    const started = generation;
     const source = yield* uploadSource(input);
-    if (pending.size !== 0) return yield* busy();
+    if (started !== generation)
+      return yield* new FileTransferError({ message: sourceText("error.remote.uploadCancelled") });
     const transferId = createId();
-    const acknowledged = Deferred.makeUnsafe<void, FileTransferError>();
-    const opened = () => {
-      Deferred.doneUnsafe(acknowledged, Effect.void);
-    };
+    const opened = Deferred.makeUnsafe<void, FileTransferError>();
+    const delivered = Deferred.makeUnsafe<void, FileTransferError>();
     const reject = (error: Error) => {
-      Deferred.doneUnsafe(acknowledged, Effect.fail(fileTransferError(error)));
+      Deferred.doneUnsafe(opened, Effect.fail(fileTransferError(error)));
+      Deferred.doneUnsafe(delivered, Effect.fail(fileTransferError(error)));
     };
-    const transfer: { opened: () => void; reject: (error: Error) => void; error: Error | null } = {
-      opened,
+    const stall = () => {
+      transfer.error = new Error(sourceText("error.remote.uploadTimeout"));
+      reject(transfer.error);
+    };
+    let timer = clientRuntime.setTimeout(stall, UPLOAD_IDLE_MS);
+    let receivedByHost = -1;
+    const transfer: PendingUpload = {
+      acknowledged: (receivedThrough) => {
+        Deferred.doneUnsafe(opened, Effect.void);
+        if (receivedThrough <= receivedByHost || transfer.error) return;
+        receivedByHost = receivedThrough;
+        clientRuntime.clearTimeout(timer);
+        timer = clientRuntime.setTimeout(stall, UPLOAD_IDLE_MS);
+        if (receivedThrough >= source.size) Deferred.doneUnsafe(delivered, Effect.void);
+      },
       reject,
       error: null,
     };
     pending.set(transferId, transfer);
-    const timer = setTimeout(
-      () => {
-        transfer.error = new Error(sourceText("error.remote.uploadTimeout"));
-        reject(transfer.error);
-      },
-      Math.max(60_000, source.size / MINIMUM_UPLOAD_RATE),
-    );
     return yield* Effect.gen(function* () {
       yield* Effect.all(
         [
-          Deferred.await(acknowledged),
+          Deferred.await(opened),
           sendFrame(
             encodeTeamProtocolV2Frame({
               version: 2,
@@ -103,25 +120,32 @@ export function createRemoteFileSender<E, R>(
           const chunk = encodeTeamProtocolV2FileChunk({
             transferId,
             offset,
-            bytes: part.slice(index, index + CHUNK_BYTES),
+            bytes: part.subarray(index, index + CHUNK_BYTES),
           });
-          yield* sendFrame(new Uint8Array(chunk).buffer);
+          yield* sendFrame(chunk.buffer instanceof ArrayBuffer ? chunk.buffer : new Uint8Array(chunk).buffer);
           onProgress?.(Math.min(offset + CHUNK_BYTES, source.size), source.size);
         }
       }
       if (transfer.error) return yield* fileTransferError(transfer.error);
       yield* sendFrame(encodeTeamProtocolV2Frame({ version: 2, type: "file-complete", transferId }));
+      yield* Deferred.await(delivered);
       return transferId;
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          clearTimeout(timer);
+          clientRuntime.clearTimeout(timer);
           pending.delete(transferId);
         }),
       ),
     );
   });
-  const uploadSource = Effect.fn("RemoteFileSender.source")(function* (input: RemoteFileUpload) {
+  const upload = Effect.fn("RemoteFileSender.upload")(function* (
+    input: RemoteFileUploadSource,
+    onProgress?: (sent: number, total: number) => void,
+  ) {
+    return yield* uploadTurn.withPermits(1)(transfer(input, onProgress));
+  });
+  const uploadSource = Effect.fn("RemoteFileSender.source")(function* (input: RemoteFileUploadSource) {
     const tooLarge = () => new FileTransferError({ message: sourceText("error.remote.attachmentTooLarge") });
     const unavailable = () => new FileTransferError({ message: sourceText("error.remote.attachmentChanged") });
     const file = input.file;
@@ -143,16 +167,23 @@ export function createRemoteFileSender<E, R>(
     }
     const maxBytes = Math.min(input.maxBytes ?? MOBILE_ATTACHMENT_BYTES, TEAM_PROTOCOL_V2_MAX_FILE_BYTES);
     if (input.base64.length > Math.ceil(maxBytes / 3) * 4) return yield* tooLarge();
-    const decoded = yield* Effect.try({ try: () => atob(input.base64), catch: fileTransferError });
-    const bytes = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+    const bytes =
+      input.bytes ?? (yield* Effect.try({ try: () => base64ToBytes(input.base64), catch: fileTransferError }));
     if (bytes.length > maxBytes) return yield* tooLarge();
+    const digest =
+      input.bytes && globalThis.crypto?.subtle
+        ? new Uint8Array(
+            yield* Effect.tryPromise({ try: () => crypto.subtle.digest("SHA-256", bytes), catch: fileTransferError }),
+          )
+        : sha256(bytes);
     return {
       size: bytes.length,
-      sha256: Array.from(sha256(bytes), (byte) => byte.toString(16).padStart(2, "0")).join(""),
+      sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join(""),
       read: (offset: number, length: number) => Effect.succeed(bytes.subarray(offset, offset + length)),
     };
   });
   const cancelUpload = Effect.fn("RemoteFileSender.cancel")(function* () {
+    generation += 1;
     for (const [transferId, transfer] of pending) {
       transfer.error = new FileTransferError({ message: sourceText("error.remote.uploadCancelled") });
       transfer.reject(transfer.error);
@@ -166,13 +197,14 @@ export function createRemoteFileSender<E, R>(
       const frame = decodeTeamProtocolV2FileControlFrame(data);
       const transfer = pending.get(frame.transferId);
       if (!transfer) return;
-      if (frame.type === "file-ack") transfer.opened();
+      if (frame.type === "file-ack") transfer.acknowledged(frame.receivedThrough);
       if (frame.type === "file-cancel") {
         transfer.error = new Error(sourceText("error.remote.attachmentRejected"));
         transfer.reject(transfer.error);
       }
     },
     cancel() {
+      generation += 1;
       for (const transfer of pending.values()) {
         transfer.error = new Error(sourceText("error.remote.attachmentConnectionClosed"));
         transfer.reject(transfer.error);

@@ -92,6 +92,7 @@ export interface AgentTask {
   closedAt: string | null;
   branch?: AgentTaskBranch | null;
   routineId?: string | null;
+  naming?: boolean;
 }
 
 export interface AgentTaskBranch {
@@ -122,6 +123,21 @@ export interface RunQueuedMessageAsTaskInput {
 export interface AgentTaskInput {
   agentId: string;
   taskId: string;
+}
+
+export interface ArchivedAgentTasksCursor {
+  updatedAt: string;
+  threadId: string;
+}
+
+export interface ListArchivedAgentTasksInput {
+  agentId: string;
+  before: ArchivedAgentTasksCursor | null;
+}
+
+export interface ArchivedAgentTasksPage {
+  tasks: AgentTask[];
+  hasMore: boolean;
 }
 
 export interface ReadAgentTaskPageInput extends AgentTaskInput {
@@ -217,7 +233,8 @@ export function isAgentTask(value: unknown): value is AgentTask {
     isBoundedString(value.updatedAt, 160) &&
     (value.closedAt === null || isBoundedString(value.closedAt, 160)) &&
     (value.branch === undefined || value.branch === null || isAgentTaskBranch(value.branch)) &&
-    (value.routineId === undefined || value.routineId === null || isIdentifier(value.routineId))
+    (value.routineId === undefined || value.routineId === null || isIdentifier(value.routineId)) &&
+    (value.naming === undefined || typeof value.naming === "boolean")
   );
 }
 
@@ -228,6 +245,20 @@ export function isAgentTaskBranch(value: unknown): value is AgentTaskBranch {
     isNullableBoundedString(value.sourceTitle, INPUT_LIMITS.agentTaskTitle) &&
     isIdentifier(value.sourceMessageId) &&
     isIdentifier(value.throughMessageId)
+  );
+}
+
+export function isArchivedAgentTasksCursor(value: unknown): value is ArchivedAgentTasksCursor {
+  return isDynamicRecord(value) && isBoundedString(value.updatedAt, 160) && isIdentifier(value.threadId);
+}
+
+export function isArchivedAgentTasksPage(value: unknown): value is ArchivedAgentTasksPage {
+  return (
+    isDynamicRecord(value) &&
+    Array.isArray(value.tasks) &&
+    value.tasks.length <= INPUT_LIMITS.agentTasks &&
+    value.tasks.every((task) => isAgentTask(task) && task.state === "closed") &&
+    typeof value.hasMore === "boolean"
   );
 }
 

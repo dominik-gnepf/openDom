@@ -1,22 +1,31 @@
-import type { WorkflowNodeKind, WorkflowTriggerType } from "@openbot/contracts/ipc";
-import type { LucideIcon } from "lucide-react-native";
-import AtSign from "lucide-react-native/icons/at-sign";
-import Bot from "lucide-react-native/icons/bot";
-import Clock from "lucide-react-native/icons/clock";
-import File from "lucide-react-native/icons/file";
-import GitBranch from "lucide-react-native/icons/git-branch";
-import GitPullRequest from "lucide-react-native/icons/git-pull-request";
-import Image from "lucide-react-native/icons/image";
-import MessageSquare from "lucide-react-native/icons/message-square";
-import MessageSquareText from "lucide-react-native/icons/message-square-text";
-import Send from "lucide-react-native/icons/send";
-import Sparkles from "lucide-react-native/icons/sparkles";
-import StickyNote from "lucide-react-native/icons/sticky-note";
-import UserRoundCheck from "lucide-react-native/icons/user-round-check";
-import Webhook from "lucide-react-native/icons/webhook";
-import Zap from "lucide-react-native/icons/zap";
+import {
+  type WorkflowFields,
+  type WorkflowNodeKind,
+  type WorkflowTriggerType,
+  workflowMediaKind,
+} from "@openbot/contracts/ipc";
 import { View } from "react-native";
 import { useCSSVariable } from "uniwind";
+import {
+  AtSign,
+  Bot,
+  Clock,
+  File,
+  Film,
+  GitBranch,
+  GitPullRequest,
+  Image,
+  Mail,
+  MessageSquare,
+  MessageSquareText,
+  type OpenBotIcon,
+  Send,
+  Sparkles,
+  StickyNote,
+  UserRoundCheck,
+  Webhook,
+  Zap,
+} from "@/shared/ui/icons";
 
 const KIND_TINT: Record<WorkflowNodeKind, string> = {
   trigger: "default",
@@ -33,7 +42,7 @@ const KIND_TINT: Record<WorkflowNodeKind, string> = {
   shape: "default",
 };
 
-const KIND_ICON: Record<WorkflowNodeKind, LucideIcon> = {
+const KIND_ICON: Record<WorkflowNodeKind, OpenBotIcon> = {
   trigger: Zap,
   agent: Bot,
   llm: Sparkles,
@@ -48,7 +57,7 @@ const KIND_ICON: Record<WorkflowNodeKind, LucideIcon> = {
   shape: StickyNote,
 };
 
-const TRIGGER_ICON: Record<WorkflowTriggerType, LucideIcon> = {
+const TRIGGER_ICON: Record<WorkflowTriggerType, OpenBotIcon> = {
   manual: Zap,
   schedule: Clock,
   webhook: Webhook,
@@ -57,20 +66,28 @@ const TRIGGER_ICON: Record<WorkflowTriggerType, LucideIcon> = {
   discord: AtSign,
   telegram: Send,
   slack: AtSign,
+  email: Mail,
 };
 
 export function WorkflowKindTile({
   kind,
   trigger,
+  fields,
   size = 32,
 }: {
   kind: WorkflowNodeKind;
   trigger?: WorkflowTriggerType;
+  fields?: WorkflowFields;
   size?: number;
 }) {
   const tint = KIND_TINT[kind];
   const [color, background] = useCSSVariable([`--openbot-file-${tint}`, `--openbot-file-${tint}-soft`]);
-  const Icon = kind === "trigger" && trigger ? TRIGGER_ICON[trigger] : KIND_ICON[kind];
+  const Icon =
+    kind === "trigger" && trigger
+      ? TRIGGER_ICON[trigger]
+      : kind === "image" && fields && workflowMediaKind(fields) === "video"
+        ? Film
+        : KIND_ICON[kind];
   return (
     <View
       accessibilityElementsHidden
@@ -78,7 +95,7 @@ export function WorkflowKindTile({
       className="items-center justify-center"
       style={{ width: size, height: size, borderRadius: Math.round(size * 0.28), backgroundColor: String(background) }}
     >
-      <Icon color={String(color)} size={Math.round(size * 0.56)} strokeWidth={1.9} />
+      <Icon color={String(color)} size={Math.round(size * 0.56)} />
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import type {
+  AgentBackupModelChoice,
   AgentBackupModels,
   AgentModelChoice,
   AgentModelOption,
@@ -12,13 +13,16 @@ import type {
 } from "@openbot/contracts/ipc";
 import {
   AGENT_PROVIDERS,
+  composedCustomModelId,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   defaultProviderModel,
   sameAgentModelChoice,
 } from "@openbot/contracts/ipc";
-import { sourceText } from "@openbot/i18n/source";
+import { CLAUDE_API_KEY_ACCOUNT_ID } from "@openbot/contracts/team-protocol/claude-api-key-v1";
+import { matchingSourceKeys, sourceText } from "@openbot/i18n/source";
 import type { AgentProvider } from "../agent-client";
 import { isEncodedModelOf } from "../encoded-model-id";
+import { shortenDiagnostic } from "../stderr-diagnostics";
 import { AgentSettingsRefused } from "./agent-settings-refused";
 import { providerLabel } from "./thread-items";
 
@@ -43,6 +47,7 @@ interface ProviderModels {
   defaultModel: string;
   models: ToolModel[];
   omittedModels?: number;
+  turnedOffModels?: TurnedOffModels;
   accounts?: (Pick<ProviderAccountStatus, "id" | "label" | "state"> & { models?: ToolModel[] })[];
   noMatchReason?: string;
 }
@@ -87,6 +92,7 @@ export function requireRunnableProvider(
 
 export function providerNotReadyText(model: string, provider: string, row: ProviderStatusRow | undefined): string {
   if (row?.off) return sourceText("error.agent.modelProviderNotConnected", { model, provider });
+  if (row?.state === "error" && row.message) return providerFailedText(model, provider, row.message);
   switch (row?.state) {
     case "sign-in-required":
       return sourceText("error.agent.modelProviderSignInRequired", { model, provider });
@@ -97,6 +103,33 @@ export function providerNotReadyText(model: string, provider: string, row: Provi
     default:
       return sourceText("error.agent.modelProviderNotConnected", { model, provider });
   }
+}
+
+function providerFailedText(model: string, provider: string, message: string): string {
+  const detail = shortenDiagnostic(message);
+  return matchingSourceKeys(message).length > 0
+    ? sourceText("error.agent.modelProviderFailed", { model, provider, detail })
+    : sourceText("error.agent.modelProviderFailedCheck", { model, provider, detail });
+}
+
+function providerWithoutModelsText(provider: AgentProvider, statuses: readonly ProviderStatusRow[]): string {
+  const name = providerLabel(provider);
+  const row = statuses.find((candidate) => candidate.id === provider);
+  if (row && !providerCanRun(provider, statuses)) {
+    if (row.off) return sourceText("error.agent.providerOff", { provider: name, settings: FIX_IN });
+    const message = row.message?.trim();
+    if (message)
+      return sourceText("error.agent.providerNotReady", {
+        provider: name,
+        reason: asSentence(shortenDiagnostic(message)),
+        settings: FIX_IN,
+      });
+  }
+  return sourceText("error.agent.providerNotListed", { provider: name });
+}
+
+function asSentence(text: string): string {
+  return /[.!?]$/u.test(text) ? text : `${text}.`;
 }
 
 export function requireRunnableChange(
@@ -129,6 +162,22 @@ export interface ListModelsRequest {
   query?: string | undefined;
   inUse?: readonly Pick<AgentModelChoice, "provider" | "model">[];
   customEndpoints?: readonly ListedCustomEndpoint[];
+  hiddenModels?: (provider: AgentProvider) => ReadonlySet<string> | undefined;
+}
+
+interface TurnedOffModels {
+  models: string[];
+  omittedModels?: number;
+  reason: string;
+}
+
+function turnedOffModels(provider: AgentProvider, off: readonly AgentModelOption[]): TurnedOffModels {
+  const listed = off.slice(0, SHORT_LIST_LENGTH).map((model) => model.id);
+  return {
+    models: listed,
+    ...(off.length > listed.length ? { omittedModels: off.length - listed.length } : {}),
+    reason: `These models are turned off, so the model picker does not show them. An admin turns them on in ${FIX_IN} > ${providerLabel(provider)} > Models.`,
+  };
 }
 
 export interface ListedCustomEndpoint {
@@ -136,6 +185,7 @@ export interface ListedCustomEndpoint {
   name: string;
   provider: CustomProviderHarness;
   loading: boolean;
+  waitsForAgents?: readonly string[];
 }
 
 const CUSTOM_PROVIDER_SETTINGS = `${FIX_IN} > Custom provider`;
@@ -146,7 +196,13 @@ interface CustomEndpointModels {
   provider: CustomProviderHarness;
   models: string[];
   omittedModels?: number;
+  turnedOffModels?: TurnedOffModels;
   message?: string;
+}
+
+function endpointWaitMessage(runner: string, agents: readonly string[]): string {
+  const owners = agents.length > 0 ? `the chats of ${agents.join(", ")}` : "its chats";
+  return `${runner} still has background work (a background command or subagent) in ${owners}. ${runner} reads the last change of this endpoint when that work stops, up to 30 minutes after it goes quiet. A restart of ${runner} in ${FIX_IN} reads it now and stops that work.`;
 }
 
 function customEndpointModels(
@@ -154,28 +210,34 @@ function customEndpointModels(
   models: readonly AgentModelOption[],
   statuses: readonly ProviderStatusRow[],
   words: readonly string[],
+  turnedOff: (model: AgentModelOption) => boolean,
 ): CustomEndpointModels[] {
   return endpoints.flatMap((endpoint) => {
     const runner = providerLabel(endpoint.provider);
     const canRun = providerCanRun(endpoint.provider, statuses);
-    const own = canRun
+    const all = canRun
       ? models.filter((model) => model.provider === endpoint.provider && model.id.startsWith(`${endpoint.id}/`))
       : [];
+    const own = all.filter((model) => !turnedOff(model));
+    const off = all.filter((model) => turnedOff(model) && (words.length === 0 || matchesQuery(model, words)));
     const matching = words.length > 0 ? own.filter((model) => matchesQuery(model, words)) : own;
     const listed = matching.slice(0, SHORT_LIST_LENGTH).map((model) => model.id);
     let message: string | undefined;
     if (!canRun) message = `${runner} runs this endpoint and cannot run now. The user fixes it in ${FIX_IN}.`;
+    else if (endpoint.loading && endpoint.waitsForAgents)
+      message = endpointWaitMessage(runner, endpoint.waitsForAgents);
     else if (endpoint.loading)
       message = `${runner} reads the last change of this endpoint after its current task stops.`;
-    else if (own.length === 0)
+    else if (all.length === 0)
       message = `${runner} lists no model of this endpoint. The user checks it in ${CUSTOM_PROVIDER_SETTINGS}.`;
-    if (listed.length === 0 && message === undefined) return [];
+    if (listed.length === 0 && message === undefined && off.length === 0) return [];
     return {
       id: endpoint.id,
       name: endpoint.name,
       provider: endpoint.provider,
       models: listed,
       ...(matching.length > listed.length ? { omittedModels: matching.length - listed.length } : {}),
+      ...(off.length > 0 ? { turnedOffModels: turnedOffModels(endpoint.provider, off) } : {}),
       ...(message === undefined ? {} : { message }),
     };
   });
@@ -215,28 +277,36 @@ export function listModelsPayload(
 } {
   const words = request.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   let resultRoom = QUERY_RESULT_LIMIT;
+  const inUseKeys = new Set((request.inUse ?? []).map((choice) => `${choice.provider}\u0000${choice.model}`));
+  const turnedOff = (model: AgentModelOption) =>
+    request.hiddenModels?.(model.provider)?.has(model.id) === true &&
+    !inUseKeys.has(`${model.provider}\u0000${model.id}`);
   const providers = AGENT_PROVIDERS.filter((id) => request.provider === undefined || id === request.provider).flatMap(
     (id) => {
       const fallback = providerDefault(id, models);
       if (!fallback || !providerCanRun(id, statuses)) return [];
-      const own = models.filter((model) => model.provider === id);
+      const inUse = (request.inUse ?? []).filter((choice) => choice.provider === id).map((choice) => choice.model);
+      const own = models.filter((model) => model.provider === id && !turnedOff(model));
       const candidates = words.length > 0 ? own.filter((model) => matchesQuery(model, words)) : own;
       let listed: AgentModelOption[];
       if (words.length > 0) {
         listed = candidates.slice(0, resultRoom);
         resultRoom -= listed.length;
       } else {
-        const inUse = (request.inUse ?? []).filter((choice) => choice.provider === id).map((choice) => choice.model);
         listed = shortList(own, new Set([fallback.id, ...inUse]));
       }
       const omitted = candidates.length - listed.length;
       const rows = accounts(id);
+      const off = models.filter(
+        (model) => model.provider === id && turnedOff(model) && (words.length === 0 || matchesQuery(model, words)),
+      );
       return [
         {
           provider: id,
           defaultModel: fallback.id,
           models: listed.map(toolModel),
           ...(omitted > 0 ? { omittedModels: omitted } : {}),
+          ...(off.length > 0 ? { turnedOffModels: turnedOffModels(id, off) } : {}),
           ...(id === "openrouter" && words.length > 0 && candidates.length === 0
             ? { noMatchReason: OPENROUTER_NO_MATCH_REASON }
             : {}),
@@ -250,6 +320,7 @@ export function listModelsPayload(
                     id: account.id,
                     label: account.label,
                     state: account.state,
+                    ...(account.usesApiKey ? { usesApiKey: true } : {}),
                     ...(extra.length > 0 ? { models: extra.map(toolModel) } : {}),
                   };
                 }),
@@ -285,6 +356,7 @@ export function listModelsPayload(
     models,
     statuses,
     words,
+    turnedOff,
   );
   return {
     preferredProvider,
@@ -304,10 +376,14 @@ export function agentAccountSetup(agent: AgentSummary) {
     model: model.model,
     providerAccountId: model.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID,
   });
+  const backup = (model: AgentBackupModelChoice) => ({
+    ...choice(model),
+    ...(model.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort }),
+  });
   return {
     providerAccountId: agent.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID,
     backupModels: agent.backupModels
-      ? { automatic: agent.backupModels.automatic, order: agent.backupModels.order.map(choice) }
+      ? { automatic: agent.backupModels.automatic, order: agent.backupModels.order.map(backup) }
       : null,
     usageLimitReturn: agent.usageLimitReturn
       ? {
@@ -319,29 +395,64 @@ export function agentAccountSetup(agent: AgentSummary) {
   };
 }
 
+function listedAccountId(
+  provider: AgentProvider,
+  accountId: string,
+  rows: readonly ProviderAccountStatus[] | undefined,
+): string {
+  if (provider !== "claude" || accountId !== CLAUDE_API_KEY_ACCOUNT_ID || !rows) return accountId;
+  if (rows.some((account) => account.id === accountId)) return accountId;
+  return rows.find((account) => account.id === DEFAULT_PROVIDER_ACCOUNT_ID && account.usesApiKey)?.id ?? accountId;
+}
+
 export function requestedBackupModels(
   request: AgentBackupModels | null,
   modelsOf: (choice: Pick<AgentModelChoice, "provider" | "providerAccountId">) => AgentModelOption[],
   accounts: ProviderAccountRows,
   own: AgentModelChoice,
+  statuses: readonly ProviderStatusRow[],
+  saved: AgentBackupModels | null | undefined,
 ): AgentBackupModels | null {
   if (request === null) return null;
-  const order: AgentModelChoice[] = [];
-  for (const { provider, model, providerAccountId } of request.order) {
-    const accountId = providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
+  const order: AgentBackupModelChoice[] = [];
+  const add = (choice: AgentBackupModelChoice) => {
+    if (![own, ...order].some((other) => sameAgentModelChoice(other, choice))) order.push(choice);
+  };
+  for (const { provider, model, providerAccountId, reasoningEffort } of request.order) {
     const rows = accounts(provider);
+    const accountId = listedAccountId(provider, providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID, rows);
     if (rows ? !rows.some((account) => account.id === accountId) : accountId !== DEFAULT_PROVIDER_ACCOUNT_ID) {
+      const kept = saved?.order.find((choice) =>
+        sameAgentModelChoice(choice, { provider, model, ...(providerAccountId ? { providerAccountId } : {}) }),
+      );
+      if (kept) {
+        add(kept);
+        continue;
+      }
       throw new AgentSettingsRefused(
         sourceText("error.provider.accountNotFound", { provider: providerLabel(provider) }),
       );
     }
-    const listed = requestedToolModel({ provider, model }, modelsOf({ provider, providerAccountId }));
-    const choice: AgentModelChoice = {
+    const account = accountId === DEFAULT_PROVIDER_ACCOUNT_ID ? {} : { providerAccountId: accountId };
+    const unchanged = saved?.order.find(
+      (choice) =>
+        sameAgentModelChoice(choice, { provider, model, ...account }) && choice.reasoningEffort === reasoningEffort,
+    );
+    let listed: AgentModelOption | null;
+    try {
+      listed = requestedToolModel({ provider, model, reasoningEffort }, modelsOf({ provider, ...account }), statuses);
+    } catch (error) {
+      if (!unchanged || !(error instanceof AgentSettingsRefused)) throw error;
+      add(unchanged);
+      continue;
+    }
+    const choice: AgentBackupModelChoice = {
       provider,
       model: listed?.id ?? model,
-      ...(accountId === DEFAULT_PROVIDER_ACCOUNT_ID ? {} : { providerAccountId: accountId }),
+      ...account,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     };
-    if (![own, ...order].some((other) => sameAgentModelChoice(other, choice))) order.push(choice);
+    add(choice);
   }
   return request.automatic || order.length > 0 ? { automatic: request.automatic, order } : null;
 }
@@ -359,17 +470,25 @@ export function modelList(models: AgentModelOption[], provider?: AgentProvider):
   ).join("; ");
 }
 
-export function requestedToolModel(request: ModelRequest, models: AgentModelOption[]): AgentModelOption | null {
+export function requestedToolModel(
+  request: ModelRequest,
+  models: AgentModelOption[],
+  statuses: readonly ProviderStatusRow[],
+): AgentModelOption | null {
   const { provider, model } = request;
   if (provider !== undefined && !models.some((candidate) => candidate.provider === provider)) {
-    throw new AgentSettingsRefused(sourceText("error.agent.providerNotListed", { provider: providerLabel(provider) }));
+    throw new AgentSettingsRefused(providerWithoutModelsText(provider, statuses));
   }
   let chosen: AgentModelOption | null = null;
   if (model !== undefined) {
     const own = (candidate: AgentModelOption) => provider === undefined || candidate.provider === provider;
+    const separator = model.indexOf("/");
+    const escaped =
+      separator > 0 ? composedCustomModelId(model.slice(0, separator), model.slice(separator + 1)) : model;
     chosen =
       models.find((candidate) => candidate.id === model && own(candidate)) ??
       models.find((candidate) => isEncodedModelOf(candidate.id, model) && own(candidate)) ??
+      models.find((candidate) => candidate.id === escaped && own(candidate)) ??
       null;
     if (!chosen && models.length === 0) throw new AgentSettingsRefused(sourceText("error.agent.modelUnavailable"));
     if (!chosen) {
@@ -418,18 +537,63 @@ export function agentReasoningEffort(
   return model?.reasoningEffortConfigurable === false ? {} : { reasoningEffort: agent.reasoningEffort };
 }
 
+function ownProviderFirst(models: AgentModelOption[], provider: AgentProvider): AgentModelOption[] {
+  return [
+    ...models.filter((model) => model.provider === provider),
+    ...models.filter((model) => model.provider !== provider),
+  ];
+}
+
+export interface AccountModelLists {
+  agentModels(choice: Pick<AgentModelChoice, "provider" | "providerAccountId">): AgentModelOption[];
+  poolModel?(provider: AgentProvider, model: string): AgentModelOption | undefined;
+}
+
+export function requestedAccount(
+  target: Pick<AgentSummary, "provider" | "providerAccountId">,
+  provider: AgentProvider,
+  providerAccountId: string | null | undefined,
+): string | undefined {
+  if (providerAccountId !== undefined) return providerAccountId ?? undefined;
+  return provider === target.provider ? target.providerAccountId : undefined;
+}
+
+export function requestModels(
+  target: Pick<AgentSummary, "provider" | "providerAccountId">,
+  request: Pick<ModelRequest, "provider" | "model"> & { providerAccountId?: string | null | undefined },
+  lists: AccountModelLists,
+): AgentModelOption[] {
+  const provider = request.provider ?? target.provider;
+  const models = lists.agentModels({
+    provider,
+    providerAccountId: requestedAccount(target, provider, request.providerAccountId),
+  });
+  const pooled =
+    !request.providerAccountId && request.model !== undefined ? lists.poolModel?.(provider, request.model) : undefined;
+  return pooled ? [...models, pooled] : models;
+}
+
 export function requestedRuntime(
-  target: Pick<AgentSummary, "provider" | "model" | "reasoningEffort">,
+  target: Pick<AgentSummary, "provider" | "model" | "reasoningEffort" | "pendingRuntime">,
   request: ModelRequest,
   models: AgentModelOption[],
+  statuses: readonly ProviderStatusRow[],
 ): Pick<UpdateAgentInput, "provider" | "model" | "reasoningEffort"> {
   if (request.provider === undefined && request.model === undefined && request.reasoningEffort === undefined) {
     return {};
   }
-  const requested = requestedToolModel(request, models);
+  const requested = requestedToolModel(
+    request,
+    request.provider === undefined ? ownProviderFirst(models, target.provider) : models,
+    statuses,
+  );
   if (requested) {
-    const keptEffort = requested.supportedReasoningEfforts.includes(target.reasoningEffort)
-      ? target.reasoningEffort
+    const nextEffort =
+      target.pendingRuntime?.provider === requested.provider
+        ? target.pendingRuntime.reasoningEffort
+        : target.reasoningEffort;
+    const keptEffort = requested.supportedReasoningEfforts.includes(nextEffort)
+      ? nextEffort
       : requested.defaultReasoningEffort;
     return {
       provider: requested.provider,

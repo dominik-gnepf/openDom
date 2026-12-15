@@ -15,6 +15,7 @@ import {
   collectionFeedUrl,
   collectionIndexUrl,
 } from "../lib/content-collection";
+import { CREDITS_PAGE_UPDATED_AT, CREDITS_ROUTE } from "../lib/credits-page";
 import { DOWNLOAD_PAGE_ORDER, DOWNLOAD_PAGES_UPDATED_AT, downloadPageUrl } from "../lib/download-pages";
 import { MARKETPLACE_APPS_ROUTE, MARKETPLACE_ROUTE, MARKETPLACE_SKILLS_ROUTE } from "../lib/marketplace-routes";
 import { PLUGINS_UPDATED_AT, pluginUrl, SITE_PLUGINS } from "../lib/plugins";
@@ -23,7 +24,7 @@ import { PRIVACY_POLICY_ROUTE, PRIVACY_POLICY_UPDATED_AT } from "../lib/privacy-
 import { OPENBOT_SITE_TITLE, OPENBOT_SITE_URL } from "../lib/site-metadata";
 import { type EnglishPagePath, localizedPagePath, TRANSLATED_SITE_LOCALES } from "../lib/site-paths";
 import { TEAMS_PAGE_UPDATED_AT, TEAMS_ROUTE } from "../lib/teams-page";
-import { readMarketplaceSitemapListings } from "./marketplace-catalog";
+import type { readMarketplaceSitemapListings } from "./marketplace-catalog";
 
 function escapeXml(value: string): string {
   return value
@@ -122,6 +123,7 @@ function contentSitemapXml(listings: MarketplaceSitemapListings | null): string 
     ...localizedSitemapEntries(TEAMS_ROUTE, TEAMS_PAGE_UPDATED_AT),
     { loc: new URL(PRICING_ROUTE, OPENBOT_SITE_URL).toString(), lastmod: PRICING_PAGE_UPDATED_AT },
     ...localizedSitemapEntries(PRICING_ROUTE, PRICING_PAGE_UPDATED_AT),
+    { loc: new URL(CREDITS_ROUTE, OPENBOT_SITE_URL).toString(), lastmod: CREDITS_PAGE_UPDATED_AT },
     { loc: new URL(BRAND_ROUTE, OPENBOT_SITE_URL).toString(), lastmod: BRAND_PAGE_UPDATED_AT },
     { loc: new URL(PRIVACY_POLICY_ROUTE, OPENBOT_SITE_URL).toString(), lastmod: PRIVACY_POLICY_UPDATED_AT },
   ];
@@ -176,7 +178,9 @@ export const FEED_CACHE_CONTROL = "public, max-age=3600, stale-while-revalidate=
 type MarketplaceSitemapListings = Awaited<ReturnType<typeof readMarketplaceSitemapListings>>;
 
 export async function contentSitemapResponse(): Promise<Response> {
-  const listings = await readMarketplaceSitemapListings().catch(() => null);
+  const listings = await import("./site-data")
+    .then(({ siteData }) => siteData.readMarketplaceSitemapListings())
+    .catch(() => null);
   return new Response(contentSitemapXml(listings), {
     headers: {
       "Content-Type": "application/xml; charset=utf-8",

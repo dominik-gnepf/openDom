@@ -14,6 +14,7 @@ type AgentRecordPart =
   | "new-chat"
   | "plan-card"
   | "builtin-memory"
+  | "memory-source"
   | "fast-mode"
   | "instructions"
   | "publish"
@@ -28,6 +29,7 @@ export const AGENT_SETTINGS_PARTS: readonly string[] = [
   "new-chat",
   "plan-card",
   "builtin-memory",
+  "memory-source",
   "fast-mode",
   "session-settings",
   "provider-accounts",
@@ -39,8 +41,12 @@ export const AGENT_SETTINGS_PARTS: readonly string[] = [
 export const queryKeys = {
   accountSessions: (...scope: [QueryScope] | []) => ["account-sessions", ...(scope[0] ?? [])],
   hostedServerPlans: (...scope: [QueryScope] | []) => ["hosted-server-plans", ...(scope[0] ?? [])],
+  hostedServerCatalog: (...scope: [QueryScope] | []) => ["hosted-server-catalog", ...(scope[0] ?? [])],
   billing: (...scope: [QueryScope] | []) => ["billing", ...(scope[0] ?? [])],
+  credits: (...scope: [QueryScope] | []) => ["credits", ...(scope[0] ?? [])],
+  creditActivity: (...scope: [QueryScope] | []) => ["credit-activity", ...(scope[0] ?? [])],
   referrals: (...scope: [QueryScope] | []) => ["referrals", ...(scope[0] ?? [])],
+  extensionSignIn: (...scope: [QueryScope] | []) => ["extension-sign-in", ...(scope[0] ?? [])],
   ownerHostedServerIds: (scope: QueryScope) => ["owner-hosted-server-ids", ...scope],
   agentTemplate: (apiUrl: string | null, templateId: string | null) => ["agent-template", apiUrl, templateId],
   marketplace: (apiUrl: string | null, ...parts: (string | null)[]) => ["marketplace", apiUrl, ...parts],
@@ -70,9 +76,17 @@ export const queryKeys = {
     ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
     "events",
   ],
+  agentOnceRoutines: (scope: QueryScope, serverId: string, agentId: string) => [
+    ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
+    "once",
+  ],
   agentRoutineResultOptions: (scope: QueryScope, serverId: string, agentId: string) => [
     ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
     "result-options",
+  ],
+  agentRoutineCheckScripts: (scope: QueryScope, serverId: string, agentId: string) => [
+    ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
+    "check-scripts",
   ],
   agentRoutineResultDestination: (scope: QueryScope, serverId: string, agentId: string, routineId: string) => [
     ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
@@ -97,16 +111,22 @@ export const queryKeys = {
     agentId,
     path,
   ],
-  agentDefaults: (scope: QueryScope, serverId: string) => [...queryKeys.agentInfo(scope, serverId), "agent-defaults"],
-  backgroundProcesses: (scope: QueryScope, serverId: string) => ["background-processes", ...scope, serverId],
-  sharedTables: (scope: QueryScope, serverId: string) => [...queryKeys.agentInfo(scope, serverId), "tables"],
-  channelInfo: (scope: QueryScope, serverId: string, channelId: string, ...part: [] | ["memories" | "routines"]) => [
-    "channel-info",
+  channelFolderBrowse: (scope: QueryScope, serverId: string, channelId: string, path: string | null) => [
+    "channel-folder-browse",
     ...scope,
     serverId,
     channelId,
-    ...part,
+    path,
   ],
+  agentDefaults: (scope: QueryScope, serverId: string) => [...queryKeys.agentInfo(scope, serverId), "agent-defaults"],
+  backgroundProcesses: (scope: QueryScope, serverId: string) => ["background-processes", ...scope, serverId],
+  sharedTables: (scope: QueryScope, serverId: string) => [...queryKeys.agentInfo(scope, serverId), "tables"],
+  channelInfo: (
+    scope: QueryScope,
+    serverId: string,
+    channelId: string,
+    ...part: [] | ["memories" | "routines" | "folders"]
+  ) => ["channel-info", ...scope, serverId, channelId, ...part],
   agentAvatar: (
     scope: QueryScope,
     serverId: string | undefined,
@@ -120,15 +140,25 @@ export const queryKeys = {
   agentModels: (scope: QueryScope, serverId: string) => ["agent-models", ...scope, serverId],
 
   serverMembers: (scope: QueryScope, serverId: string) => ["server-members", ...scope, serverId],
+  agentVoices: (scope: QueryScope, serverId: string) => ["agent-voices", ...scope, serverId],
   serverInvites: (scope: QueryScope, serverId: string) => ["server-invites", ...scope, serverId],
   ownerTransfer: (scope: QueryScope, serverId: string) => ["owner-transfer", ...scope, serverId],
   serverTimezone: (scope: QueryScope, serverId: string) => ["server-timezone", ...scope, serverId],
+  serverTurnLimits: (scope: QueryScope, serverId: string) => ["server-turn-limits", ...scope, serverId],
+  serverAgentLimit: (scope: QueryScope, serverId: string) => ["server-agent-limit", ...scope, serverId],
+  serverVoiceModel: (scope: QueryScope, serverId: string) => ["server-voice-model", ...scope, serverId],
+  serverSignalHome: (scope: QueryScope, serverId: string) => ["server-signal-home", ...scope, serverId],
   localServers: (scope: QueryScope, serverId: string) => ["local-servers", ...scope, serverId],
   agentMemoryLimit: (scope: QueryScope, serverId: string) => ["agent-memory-limit", ...scope, serverId],
+  mediaApprovalCredits: (scope: QueryScope, serverId: string) => ["media-approval-credits", ...scope, serverId],
+  googleAppsUsage: (scope: QueryScope, serverId: string) => ["google-apps-usage", ...scope, serverId],
+  creditAsksMuted: (scope: QueryScope, serverId: string) => ["credit-asks-muted", ...scope, serverId],
   memoryReview: (scope: QueryScope, serverId: string) => ["memory-review", ...scope, serverId],
   skillLearning: (scope: QueryScope, serverId: string) => ["skill-learning", ...scope, serverId],
   browsingMemory: (scope: QueryScope, serverId: string) => ["browsing-memory", ...scope, serverId],
+  remoteChatContent: (scope: QueryScope, serverId: string) => ["remote-chat-content", ...scope, serverId],
   serverPersonality: (scope: QueryScope, serverId: string) => ["server-personality", ...scope, serverId],
+  serverSharedInstructions: (scope: QueryScope, serverId: string) => ["server-shared-instructions", ...scope, serverId],
   serverRoles: (scope: QueryScope, serverId: string) => ["server-roles", ...scope, serverId],
   serverAudit: (scope: QueryScope, serverId: string) => ["server-audit", ...scope, serverId],
   serverConnector: (scope: QueryScope, serverId: string, connector: string) => [
@@ -140,6 +170,7 @@ export const queryKeys = {
   serverUpdate: (scope: QueryScope, serverId: string) => ["server-update", ...scope, serverId],
   serverStorage: (scope: QueryScope, serverId: string) => ["server-storage", ...scope, serverId],
   serverLibraryFolders: (scope: QueryScope, serverId: string) => ["server-library-folders", ...scope, serverId],
+  serverDashboard: (scope: QueryScope, serverId: string) => ["server-dashboard", ...scope, serverId],
   serverDisk: (scope: QueryScope, serverId: string) => ["server-disk", ...scope, serverId],
   serverSites: (scope: QueryScope, serverId: string) => ["server-sites", ...scope, serverId],
   serverVault: (scope: QueryScope, serverId: string) => ["server-vault", ...scope, serverId],
@@ -163,6 +194,16 @@ export const queryKeys = {
     ...provider,
   ],
   providerPromptCache: (scope: QueryScope, serverId: string) => ["provider-prompt-cache", ...scope, serverId],
+  providerCacheExpiryCompaction: (scope: QueryScope, serverId: string) => [
+    "provider-cache-expiry-compaction",
+    ...scope,
+    serverId,
+  ],
+  providerPromptSuggestions: (scope: QueryScope, serverId: string) => [
+    "provider-prompt-suggestions",
+    ...scope,
+    serverId,
+  ],
   providerCompactWindow: (scope: QueryScope, serverId: string) => ["provider-compact-window", ...scope, serverId],
   providerEnvironment: (scope: QueryScope, serverId: string, provider: string) => [
     "provider-environment",
@@ -194,6 +235,7 @@ export const queryKeys = {
     ...logo,
   ],
   planLimits: (scope: QueryScope, serverId: string) => ["plan-limits", ...scope, serverId],
+  agentUsageLimits: (scope: QueryScope, serverId: string) => ["agent-usage-limits", ...scope, serverId],
   machineMetrics: (scope: QueryScope, serverId: string) => ["machine-metrics", ...scope, serverId],
   serverUsage: (scope: QueryScope, serverId: string, range: unknown) => ["server-usage", ...scope, serverId, range],
   profileActivity: (scope: QueryScope, serverId: string, range: unknown) => [
@@ -214,11 +256,13 @@ export const queryKeys = {
     ownerKey,
   ],
   serverTasks: (scope: QueryScope, serverId: string) => ["server-tasks", ...scope, serverId],
+  attentionQueue: (scope: QueryScope, serverId: string) => ["attention-queue", ...scope, serverId],
   agentTasks: (scope: QueryScope, serverId: string, agentId: string) => [
     ...queryKeys.serverTasks(scope, serverId),
     "agent",
     agentId,
   ],
+  agentThreadUnread: (scope: QueryScope, serverId: string) => [...queryKeys.serverTasks(scope, serverId), "unread"],
   agentThreadReads: (scope: QueryScope, serverId: string, agentId: string) => [
     ...queryKeys.serverTasks(scope, serverId),
     "reads",
@@ -249,6 +293,15 @@ export const queryKeys = {
     "github-catalog",
   ],
   workflowChats: (scope: QueryScope, serverId: string) => [...queryKeys.serverWorkflows(scope, serverId), "chats"],
+  workflowMediaModels: (scope: QueryScope, serverId: string) => ["workflow-media", ...scope, serverId, "models"],
+  workflowMediaPrice: (scope: QueryScope, serverId: string, request: string) => [
+    "workflow-media",
+    ...scope,
+    serverId,
+    "price",
+    request,
+  ],
+  workflowCreditBalance: (scope: QueryScope, serverId: string) => ["workflow-media", ...scope, serverId, "balance"],
   workflowGitHubOptions: (scope: QueryScope, serverId: string, repository: string) => [
     ...queryKeys.serverWorkflows(scope, serverId),
     "github-options",
@@ -267,5 +320,9 @@ export const queryKeys = {
   ],
   chatQueue: (...target: [] | [serverId: string] | [serverId: string, agentId: string]) => ["chat-queue", ...target],
   chatAttachment: (serverId: string, attachmentId: string) => ["chat-attachment", serverId, attachmentId],
+  chatAttachments: (serverId: string) => ["chat-attachment", serverId],
+  chatAttachmentCopy: (serverId: string, attachmentId: string) => ["chat-attachment-copy", serverId, attachmentId],
+  chatAttachmentCopies: (serverId: string) => ["chat-attachment-copy", serverId],
   chatMediaFile: (serverId: string, attachmentId: string) => ["chat-media-file", serverId, attachmentId],
+  chatMediaFiles: (serverId: string) => ["chat-media-file", serverId],
 };

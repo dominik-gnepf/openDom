@@ -67,6 +67,7 @@ export const messages = {
     "Esta conexión no admite una nueva conversación ni la compactación en un canal.",
   "error.team.channelPictureUnsupported": "Esta conexión no admite imágenes de canal.",
   "error.team.channelDeleteUnsupported": "Esta conexión no admite la eliminación de canales.",
+  "error.team.routineCheckScriptsUnsupported": "Esta conexión no admite scripts de comprobación de rutinas.",
   "error.team.historyDeleteUnsupported": "Esta conexión no admite la eliminación del historial.",
   "error.team.channelTaskCancelUnsupported": "Esta conexión no admite la cancelación de tareas de canales.",
   "error.team.membersCannotDeleteChannels": "Los miembros no pueden eliminar canales.",
@@ -77,17 +78,23 @@ export const messages = {
   "error.team.agentInstallUnsupported": "Esta conexión no permite añadir agentes.",
   "error.team.agentHideUnsupported": "Esta conexión no permite ocultar agentes.",
   "error.team.agentColorsUnsupported": "Esta conexión no admite colores de agentes.",
+  "error.team.agentVoicesUnsupported": "Esta conexión no admite voces de agentes.",
+  "error.team.voiceAudioUnsupported": "Esta conexión no puede enviar grabaciones de voz a los modelos.",
   "error.team.chatColorsUnsupported": "Esta conexión no admite colores de chat.",
   "error.team.routineRunPlaceUnsupported": "Esta conexión no puede cambiar dónde se ejecuta una rutina.",
   "error.team.routinePauseReasonsUnsupported": "Esta conexión no puede mostrar por qué una rutina está en pausa.",
   "error.team.activeQueuesUnsupported": "Esta conexión no puede mostrar las colas de todos los agentes.",
   "error.team.routinesOnceUnsupported": "Esta conexión no puede guardar rutinas que se ejecutan una vez.",
   "error.team.routineRunCommandUnsupported": "Esta conexión no puede dar el comando de ejecución de una rutina.",
+  "error.team.routineCalendarUnsupported": "Esta conexión no puede cargar el calendario de rutinas.",
+  "error.team.routineCalendarInvalid": "La solicitud del calendario de rutinas no es válida.",
   "error.team.threadQueueUnsupported": "Esta conexión no puede mostrar la cola de un hilo lateral.",
   "error.team.threadRequestsUnsupported":
     "Esta conexión no puede mostrar las solicitudes de un hilo lateral a otros agentes.",
   "error.team.hostTurnLimitsUnsupported":
     "Esta conexión no puede mostrar ni cambiar los límites de hilos del servidor.",
+  "error.team.hostAgentLimitUnsupported":
+    "Esta conexión no puede mostrar ni cambiar el límite de agentes del servidor.",
   "error.team.usageLimitUnsupported": "Esta conexión no puede mostrar ni cambiar los límites de uso de los agentes.",
   "error.team.hermesImportUnsupported": "Esta conexión no puede importar perfiles de Hermes desde el servidor.",
   "error.team.providerDetectionUnsupported":
@@ -97,9 +104,13 @@ export const messages = {
   "error.team.routineFlowStopUnsupported": "Esta conexión no puede detener una ejecución de rutina.",
   "error.team.sidebarFoldersUnsupported": "Esta conexión no permite carpetas dentro de carpetas.",
   "error.team.libraryFoldersUnsupported": "Esta conexión no permite carpetas de la Biblioteca.",
+  "error.team.dashboardUnsupported": "Esta conexión no permite el Panel.",
+  "error.team.dashboardPagesUnsupported": "Esta conexión no permite las páginas del Panel.",
   "error.team.workflowFoldersUnsupported": "Esta conexión no admite carpetas de flujos de trabajo.",
   "error.team.agentNotificationLevelsUnsupported":
     "Este servidor no puede guardar tu propio nivel de notificaciones para cada agente. Actualiza OpenBot en el ordenador que lo ejecuta.",
+  "error.team.notificationRulesUnsupported":
+    "Este servidor no puede guardar tus reglas de notificaciones. Actualiza OpenBot en el ordenador que lo ejecuta.",
   "error.team.sidebarPinsUnsupported":
     "Este servidor no puede guardar tus chats fijados para todos tus dispositivos. Actualiza OpenBot en el ordenador que lo ejecuta.",
   "error.team.agentInstructionsUnsupported": "Esta conexión no permite editar las instrucciones de los agentes.",
@@ -114,6 +125,11 @@ export const messages = {
   "error.team.sideQuestionUnsupported": "Esta conexión no permite preguntas aparte.",
   "error.team.liveVoiceUnsupported":
     "Este servidor no admite la voz en directo de Codex. Actualiza OpenBot en el equipo que lo ejecuta.",
+  "error.team.geminiLiveVoiceUnsupported":
+    "Este servidor no admite la voz en directo de Gemini. Actualiza OpenBot en el equipo que lo ejecuta.",
+  "error.team.clientComputerUnsupported":
+    "Este servidor no admite equipos compartidos. Actualiza OpenBot en el equipo que lo ejecuta.",
+  "error.team.clientComputerCommandUnknown": "El agente ya no espera esta acción en tu equipo.",
   "error.team.routineFlowsUnsupported":
     "Este servidor no admite flujos de rutinas. Actualiza OpenBot en el equipo que lo ejecuta.",
   "error.team.routineCanvasTooLarge":
@@ -130,6 +146,8 @@ export const messages = {
   "error.team.hostIdentityUnsupported": "Esta conexión no admite cambios en la identidad del servidor.",
   "error.team.hostUpdateUnsupported": "Esta conexión no admite actualizaciones del host.",
   "error.team.hostTimezoneUnsupported": "Esta conexión no admite la zona horaria del servidor.",
+  "error.team.hostSignalHomeUnsupported": "Esta conexión no admite elegir el servidor de Signal.",
+  "error.team.hostVoiceModelUnsupported": "Esta conexión no admite el modelo de reconocimiento de voz del servidor.",
   "error.team.hostRestartUnsupported": "Esta conexión no admite reiniciar el servidor.",
   "error.team.ownerTransferUnsupported": "Este servidor no admite transferir la propiedad.",
   "error.team.hostKeyRotationUnsupported": "Esta conexión no admite cambiar la clave del servidor.",
@@ -137,6 +155,7 @@ export const messages = {
   "error.team.routineResultsUnsupported": "Esta conexión no admite destinos de rutinas.",
   "error.team.agentMemoryLimitUnsupported": "Esta conexión no admite el límite de recuerdos de los agentes.",
   "error.team.agentFoldersUnsupported": "Esta conexión no admite las carpetas de los agentes.",
+  "error.team.channelFoldersUnsupported": "Esta conexión no admite las carpetas de los canales.",
   "error.team.folderUnavailable": "Esta carpeta no está disponible en el ordenador anfitrión.",
   "error.team.memoryReviewUnsupported": "Esta conexión no admite la revisión de recuerdos.",
   "error.team.skillLearningUnsupported": "Esta conexión no admite el aprendizaje de habilidades.",
@@ -144,6 +163,15 @@ export const messages = {
   "error.team.promptCacheTtlUnsupported": "Esta conexión no admite la duración de la caché de prompts.",
   "error.team.claudeUserSetupUnsupported": "Esta conexión no admite el interruptor de configuración de Claude Code.",
   "error.team.claudeCompactWindowUnsupported": "Esta conexión no admite el tamaño de compactación de Claude.",
+  "error.team.contextCompactionSizesUnsupported":
+    "Esta conexión no admite el tamaño de compactación de este proveedor.",
+  "error.team.cacheExpiryCompactionUnsupported": "Esta conexión no admite compactar antes de que caduque la caché.",
+  "error.team.promptSuggestionsUnsupported": "Esta conexión no admite sugerencias del siguiente mensaje.",
+  "error.team.mediaApprovalCreditsUnsupported": "Esta conexión no admite el límite de aprobación de créditos.",
+  "error.team.mediaApprovalCreditsInvalid": "Introduce un número entero de créditos entre 0 y 100.000.",
+  "error.team.googleAppsUsageUnsupported": "Esta conexión no admite el uso de las apps de Google.",
+  "error.team.googleAppsLimitInvalid":
+    "Introduce un número entero de créditos entre 0 y 100.000, o desactiva el límite.",
   "error.team.providerEnvironmentUnsupported": "Esta conexión no admite variables de proveedor.",
   "error.team.modelVisibilityUnsupported": "Esta conexión no admite la lista de modelos.",
   "error.team.providerDefaultUnsupported": "Esta conexión no admite el proveedor predeterminado.",
@@ -156,6 +184,8 @@ export const messages = {
   "error.team.mcpUnsupported": "Esta conexión no admite servidores MCP.",
   "error.team.mcpServerListNeedsUpdate":
     "Actualiza OpenBot en este dispositivo para usar más de {limit} servidores MCP en este servidor.",
+  "error.team.providerAccountListNeedsUpdate":
+    "Actualiza OpenBot en este dispositivo para usar más de {limit} cuentas de un proveedor en este servidor.",
   "error.team.storageUnsupported": "Esta conexión no admite almacenamiento.",
   "error.team.machineResourcesUnsupported": "Esta conexión no admite el uso de la máquina.",
   "error.team.machineAlertMemberInvalid":
@@ -195,10 +225,12 @@ export const messages = {
   "error.team.signInRelayUsed": "Este inicio de sesión ya se envió.",
   "error.team.signInRelayMismatch": "Esta dirección no es de este inicio de sesión.",
   "error.team.signInRelayLinkUnknown": "Ningún agente de este servidor mostró este enlace de inicio de sesión.",
+  "error.team.hostSharedInstructionsUnsupported": "Esta conexión no admite Sobre mí ni las reglas.",
   "error.team.hostPersonalityUnsupported": "Esta conexión no admite la personalidad del servidor.",
   "error.team.agentWaitsUnsupported": "Esta conexión no admite esperas abiertas.",
   "error.team.pendingApprovalUnsupported": "Esta conexión no permite leer una aprobación completa.",
   "error.team.pendingPromptsUnsupported": "Esta conexión no permite leer las preguntas abiertas.",
+  "error.team.attentionQueueUnsupported": "Esta conexión no permite leer la lista de lo que te necesita.",
   "error.team.phoneFeedbackUnsupported": "Esta conexión no permite enviar un informe desde la app del teléfono.",
   "error.team.messagePinsUnsupported": "Esta conexión no admite los mensajes fijados.",
   "error.team.queuedMessageThreadUnsupported":
@@ -206,4 +238,12 @@ export const messages = {
   "error.team.backgroundProcessesUnsupported": "Esta conexión no admite procesos en segundo plano.",
   "error.team.providerUseUnsupported": "Esta conexión no admite activar y desactivar proveedores.",
   "error.team.providerUseInvalid": "Este proveedor no tiene un interruptor de activación.",
+  "error.team.mediaApprovalChoiceUnsupported":
+    "Este servidor no admite elegir el modelo en las aprobaciones de medios. Actualiza OpenBot en el servidor.",
+  "error.team.mediaApprovalChoiceInvalid": "La elección de la aprobación de medios no es válida.",
+  "error.team.remoteChatContentUnsupported":
+    "Esta conexión no admite el ajuste de contenido remoto. Actualiza OpenBot en el servidor.",
+  "error.team.remoteChatContentRequired": "El ajuste de contenido remoto debe estar activado o desactivado.",
+  "error.team.turnRetryUnsupported": "Este servidor no puede reintentar un turno. Actualiza OpenBot en el servidor.",
+  "error.team.retryModelInvalid": "El modelo del reintento no es válido.",
 } as const satisfies PartialTranslation<typeof source>;

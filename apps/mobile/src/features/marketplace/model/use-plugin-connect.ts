@@ -26,8 +26,10 @@ export function usePluginConnect(serverId: string, app: MobilePluginApp | null, 
   const relay = useMcpSignInRelay(serverId);
   const [ownState, setState] = useState<PluginConnectState>({ phase: "idle" });
   const [ownError, setError] = useState<string | null>(null);
+  const [ownCause, setCause] = useState<unknown>(undefined);
   const state: PluginConnectState = relay.state.phase === "idle" ? ownState : relay.state;
   const error = ownError ?? relay.error;
+  const errorCause = ownError ? ownCause : undefined;
 
   async function save(config: McpServerConfig) {
     const list = await saveMcpServer(config, serverId);
@@ -36,8 +38,15 @@ export function usePluginConnect(serverId: string, app: MobilePluginApp | null, 
 
   const hostFailure = (message: string) => new Error(sourceText(message));
 
+  async function testAndSave(config: McpServerConfig) {
+    const result = await testMcpServer(config, serverId);
+    if (result.error) throw hostFailure(result.error);
+    await save(config);
+  }
+
   async function run(operation: () => Promise<void>) {
     setError(null);
+    setCause(undefined);
     relay.setError(null);
     setState({ phase: "working" });
     try {
@@ -48,6 +57,7 @@ export function usePluginConnect(serverId: string, app: MobilePluginApp | null, 
     } catch (cause) {
       if (!relay.mounted.current) return;
       void haptics.notification("error");
+      setCause(cause);
       setError(errorMessage(cause, t("mobile.marketplace.app.connectFailed")));
       setState({ phase: "idle" });
     }
@@ -56,19 +66,15 @@ export function usePluginConnect(serverId: string, app: MobilePluginApp | null, 
   function connect(values: McpAuthValues = {}) {
     if (!app || !method || state.phase !== "idle") return;
     const base = pluginAppConfig(app);
-    if (method.kind === "none") return run(() => save(base));
+    if (method.kind === "none") return run(() => testAndSave(base));
     if (method.kind === "key") {
       const invalidLink = pluginKeyLinkError(base, method.flow, values);
       if (invalidLink) {
+        setCause(undefined);
         setError(t("mobile.marketplace.app.linkInvalid", { hostname: new URL(base.url).hostname }));
         return;
       }
-      const config = applyMcpFlow(base, method.flow, values);
-      return run(async () => {
-        const result = await testMcpServer(config, serverId);
-        if (result.error) throw hostFailure(result.error);
-        await save(config);
-      });
+      return run(() => testAndSave(applyMcpFlow(base, method.flow, values)));
     }
     if (method.kind === "link")
       return run(async () => {
@@ -79,8 +85,9 @@ export function usePluginConnect(serverId: string, app: MobilePluginApp | null, 
 
   async function paste(address: string) {
     setError(null);
+    setCause(undefined);
     await relay.paste(address);
   }
 
-  return { state, error, connect, paste, pasting: relay.pasting, reopen: relay.reopen };
+  return { state, error, errorCause, connect, paste, pasting: relay.pasting, reopen: relay.reopen };
 }

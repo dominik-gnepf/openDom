@@ -1,4 +1,5 @@
-import { isDynamicRecord, isString } from "../runtime-values";
+import { parseJsonValue } from "../json-value";
+import { isDynamicRecord, isNumber, isString } from "../runtime-values";
 
 export const REMOTE_TICKET_AUDIENCE = "openbot-remote";
 
@@ -22,6 +23,7 @@ export interface RemoteTicketClaims {
   sessionExpiresAt: number;
   clientPublicKey?: string;
   signal?: string;
+  googleMcpDailyUnits?: number;
   iat: number;
   exp: number;
 }
@@ -31,12 +33,29 @@ export function ticketNamesSignalHome(ticket: string): boolean {
 }
 
 export function ticketSignalHome(ticket: string): string | null {
+  return unverifiedTicketClaims(ticket)?.signal ?? null;
+}
+
+export function ticketExpiresAtMs(ticket: string): number | null {
+  return unverifiedTicketClaims(ticket)?.expiresAtMs ?? null;
+}
+
+interface UnverifiedTicketClaims {
+  signal: string | null;
+  expiresAtMs: number | null;
+}
+
+function unverifiedTicketClaims(ticket: string): UnverifiedTicketClaims | null {
   const payload = ticket.split(".")[1];
   if (!payload) return null;
   const base64 = payload.replaceAll("-", "+").replaceAll("_", "/");
   try {
-    const claims = JSON.parse(atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4)));
-    return isDynamicRecord(claims) && isString(claims.signal) ? claims.signal : null;
+    const claims = parseJsonValue(atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4)));
+    if (!isDynamicRecord(claims)) return null;
+    return {
+      signal: isString(claims.signal) ? claims.signal : null,
+      expiresAtMs: isNumber(claims.exp) && Number.isFinite(claims.exp) ? claims.exp * 1000 : null,
+    };
   } catch {
     return null;
   }

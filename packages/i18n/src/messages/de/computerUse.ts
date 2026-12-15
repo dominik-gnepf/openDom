@@ -19,6 +19,7 @@ export const messages = {
   "computerUse.ready.title": "Die Computersteuerung ist bereit",
   "computerUse.ready.description":
     "OpenBot kann Apps auf diesem Computer sehen und bedienen. Dieses System fordert keine zusätzliche Berechtigung an.",
+  "computerUse.limited.title": "Die Computersteuerung ist auf diesem Desktop eingeschränkt",
   "computerUse.openSettingsFailed.title": "Systemeinstellungen konnten nicht geöffnet werden",
   "computerUse.restartRequired.title": "Neustart erforderlich",
   "computerUse.restartRequired.description":
@@ -33,13 +34,13 @@ export const messages = {
   "computerUse.manageLabel": "{permission} verwalten",
   "computerUse.grantLabel": "{permission} erteilen",
   "computerUse.help.title": "{permission} aktivieren",
-  "computerUse.help.paneOpen": "Die Systemeinstellungen sind bei {pane} geöffnet.",
+  "computerUse.help.enabled": "{permission} ist aktiv",
+  "computerUse.help.enableApp": "Aktiviere den Schalter neben {name}.",
+  "computerUse.help.ifMissing": "Fehlt die App? Ziehe sie in die Liste.",
+  "computerUse.help.select": "Drücke {shortcut}, um einen Bereich auszuwählen.",
+  "computerUse.help.reopen": "Wenn macOS dich dazu auffordert, beende und öffne {name} erneut.",
   "computerUse.help.dragLabel":
     "Ziehe {name} in die Systemeinstellungen oder drücke darauf, um es im Finder anzuzeigen",
-  "computerUse.help.dragToAdd": "Zum Hinzufügen ziehen",
-  "computerUse.help.findInList": "Suche {name} in der Liste.",
-  "computerUse.help.dragIntoList": "Ziehe {name}.app in die Liste.",
-  "computerUse.help.turnOn": "Aktiviere den Schalter.",
   "computerUse.help.showInFinder": "Im Finder anzeigen",
   "computerUse.help.revealFailed": "Die Anwendung konnte nicht im Finder angezeigt werden.",
   "computerUse.help.dragFailed": "Die Anwendung konnte nicht gezogen werden.",

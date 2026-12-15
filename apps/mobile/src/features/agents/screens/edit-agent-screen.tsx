@@ -11,18 +11,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import BookBookmark from "lucide-react-native/icons/book-bookmark";
-import CalendarClock from "lucide-react-native/icons/calendar-clock";
-import Cpu from "lucide-react-native/icons/cpu";
-import FileText from "lucide-react-native/icons/file-text";
-import Folder from "lucide-react-native/icons/folder";
-import Gauge from "lucide-react-native/icons/gauge";
-import Pencil from "lucide-react-native/icons/pencil";
-import Puzzle from "lucide-react-native/icons/puzzle";
-import ShieldCheck from "lucide-react-native/icons/shield-check";
-import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
-import Table2 from "lucide-react-native/icons/table-2";
-import Upload from "lucide-react-native/icons/upload";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import {
@@ -54,14 +42,17 @@ import {
 } from "@/features/agents/components/agent-host-fields";
 import { AgentInformation } from "@/features/agents/components/agent-information";
 import { AgentInstructionsFileEditor } from "@/features/agents/components/agent-instructions-file";
+import { AgentMemorySourceField } from "@/features/agents/components/agent-memory-source-field";
 import { type AgentPhotoDraft, AgentPhotoPicker } from "@/features/agents/components/agent-photo-picker";
 import { AgentPublish } from "@/features/agents/components/agent-publish";
 import { AgentRuntimeFields, useProviderAccounts } from "@/features/agents/components/agent-runtime-fields";
 import { AgentSessionSettingsSection } from "@/features/agents/components/agent-session-settings";
 import { AgentSharedTables } from "@/features/agents/components/agent-shared-tables";
 import { AgentTasksRow } from "@/features/agents/components/agent-tasks-row";
+import { AgentLiveVoicePage, AgentLiveVoiceRow } from "@/features/agents/components/agent-voice";
 import { BloubAvatarPreview } from "@/features/agents/components/bloub-avatar";
 import { InstructionsLimit, instructionsTooLong } from "@/features/agents/components/instructions-limit";
+import { poolAccountModels } from "@/features/agents/model/agent-model-picker";
 import { useAgentAccessLevel } from "@/features/servers/model/use-server-roles";
 import { SettingsGroupRow, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { RowIcon } from "@/features/settings/components/settings-row-icon";
@@ -75,9 +66,25 @@ import { SaveError } from "@/shared/components/save-error";
 import { SheetFormField } from "@/shared/components/sheet-form-field";
 import { SheetSaveAction } from "@/shared/components/sheet-save-action";
 import { SheetScrollView } from "@/shared/components/sheet-scroll-view";
+import { UnavailableView } from "@/shared/components/states/state-views";
 import { haptics } from "@/shared/lib/haptics";
+import { useSaveFailure } from "@/shared/lib/save-failure";
 import { useText } from "@/shared/lib/text";
 import { useDiscardGuard } from "@/shared/lib/use-discard-guard";
+import {
+  BookBookmark,
+  CalendarClock,
+  Cpu,
+  FileText,
+  Folder,
+  Gauge,
+  Pencil,
+  Puzzle,
+  ShieldCheck,
+  SlidersHorizontal,
+  Table2,
+  Upload,
+} from "@/shared/ui/icons";
 
 type AgentEdits = Pick<
   UpdateAgentInput,
@@ -110,6 +117,7 @@ type AgentPage =
   | "folders"
   | "folder-browser"
   | "advanced"
+  | "voice"
   | "memory"
   | "routine";
 
@@ -161,10 +169,10 @@ function AgentForm({
     canManageAgentNewChat,
     canManageAgentPlanCard,
     canManageAgentBuiltinMemory,
+    canManageAgentMemorySource,
     canManageBrowserProfiles,
     canManageAgentFolders,
     canSetAgentNotificationLevel,
-    setAgentProviderAccount,
   } = useMobileWorkspace();
   const queryClient = useQueryClient();
   const { settings: adminSettings } = useAgentAdminSettings(
@@ -182,7 +190,8 @@ function AgentForm({
     canManageAgentTaskLimit(agent.serverId) ||
     canManageAgentNewChat(agent.serverId) ||
     canManageAgentPlanCard(agent.serverId) ||
-    canManageAgentBuiltinMemory(agent.serverId);
+    canManageAgentBuiltinMemory(agent.serverId) ||
+    canManageAgentMemorySource(agent.serverId);
   const showWorkspace = Boolean(agent.workspacePath) || canManageBrowserProfiles(agent.serverId);
   const showNewChat = canStartNewChat(agent.serverId) && accessLevel !== "view";
   const showChatActions = showNewChat || showDeleteHistory;
@@ -193,15 +202,21 @@ function AgentForm({
   const [pickingPhoto, setPickingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const { failure, fail, clear } = useSaveFailure();
   const { queryKey: accountsKey, accounts: hostAccounts } = useProviderAccounts(agent, available && page === "runtime");
   const [account, setAccount] = useState<string | undefined>();
-  const provider = edits.provider ?? agent.provider;
+  const queued = agent.pendingRuntime;
+  const savedProvider = queued?.provider ?? agent.provider;
+  const savedModel = queued?.model ?? agent.model;
+  const savedEffort = queued?.reasoningEffort ?? agent.reasoningEffort;
+  const provider = edits.provider ?? savedProvider;
   const providerAccounts = hostAccounts?.providers.find((entry) => entry.provider === provider)?.accounts ?? [];
   const savedAccount =
-    provider === agent.provider
-      ? (hostAccounts?.agents.find((entry) => entry.agentId === agent.id)?.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID)
-      : DEFAULT_PROVIDER_ACCOUNT_ID;
+    provider !== savedProvider
+      ? DEFAULT_PROVIDER_ACCOUNT_ID
+      : queued
+        ? (queued.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID)
+        : (hostAccounts?.agents.find((entry) => entry.agentId === agent.id)?.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID);
   const accountChanged = account !== undefined && account !== savedAccount;
   const name = edits.name ?? agent.name;
   const title = edits.title ?? agent.title;
@@ -218,9 +233,9 @@ function AgentForm({
     avatarSeed !== agent.avatarSeed ||
     avatarHue !== agent.avatarHue ||
     avatarColor !== agent.avatarColor ||
-    (edits.provider !== undefined && edits.provider !== agent.provider) ||
-    (edits.model !== undefined && edits.model !== agent.model) ||
-    (edits.reasoningEffort !== undefined && edits.reasoningEffort !== agent.reasoningEffort) ||
+    (edits.provider !== undefined && edits.provider !== savedProvider) ||
+    (edits.model !== undefined && edits.model !== savedModel) ||
+    (edits.reasoningEffort !== undefined && edits.reasoningEffort !== savedEffort) ||
     accountChanged;
   const nameMissing = page === "info" && !name.trim();
   const [triedSave, setTriedSave] = useState(false);
@@ -234,16 +249,22 @@ function AgentForm({
 
   function change(value: AgentEdits) {
     setEdits((current) => ({ ...current, ...value }));
-    setError(null);
+    clear();
   }
-  const changeAvatarSeed = useCallback((avatarSeed: string) => {
-    setEdits((current) => ({ ...current, avatarSeed }));
-    setError(null);
-  }, []);
-  const changeAvatarColor = useCallback((value: AgentColorValue) => {
-    setEdits((current) => ({ ...current, avatarHue: value.hue, avatarColor: value.color }));
-    setError(null);
-  }, []);
+  const changeAvatarSeed = useCallback(
+    (avatarSeed: string) => {
+      setEdits((current) => ({ ...current, avatarSeed }));
+      clear();
+    },
+    [clear],
+  );
+  const changeAvatarColor = useCallback(
+    (value: AgentColorValue) => {
+      setEdits((current) => ({ ...current, avatarHue: value.hue, avatarColor: value.color }));
+      clear();
+    },
+    [clear],
+  );
   const hasPhoto = photo === undefined ? Boolean(agent.avatarUrl) : Boolean(photo);
   const photoField = useMemo(
     () => (
@@ -256,12 +277,12 @@ function AgentForm({
         disabled={saving || pickingPhoto}
         onChange={(value) => {
           setPhoto(value);
-          setError(null);
+          clear();
         }}
         onBusyChange={setPickingPhoto}
       />
     ),
-    [hasPhoto, agent.id, agent.serverId, saving, pickingPhoto],
+    [hasPhoto, agent.id, agent.serverId, saving, pickingPhoto, clear],
   );
 
   async function submit(): Promise<void> {
@@ -273,9 +294,14 @@ function AgentForm({
     if (!valid || !dirty || !available || pickingPhoto || pending.current) return;
     pending.current = true;
     setSaving(true);
-    setError(null);
+    clear();
+    const chosenAccount = account ?? savedAccount;
+    const accountId = chosenAccount === DEFAULT_PROVIDER_ACCOUNT_ID ? null : chosenAccount;
+    const model = edits.model ?? savedModel;
+    const keepQueued =
+      queued !== undefined && (accountChanged || (edits.model !== undefined && queued.provider !== agent.provider));
     try {
-      if (Object.keys(edits).length > 0)
+      if (Object.keys(edits).length > 0 || accountChanged)
         await updateAgent(
           {
             agentId: agent.id,
@@ -285,16 +311,15 @@ function AgentForm({
             ...(edits.avatarSeed === undefined ? {} : { avatarSeed }),
             ...(edits.avatarHue === undefined ? {} : { avatarHue }),
             ...(edits.avatarColor === undefined ? {} : { avatarColor }),
-            ...(edits.provider === undefined ? {} : { provider: edits.provider }),
-            ...(edits.model === undefined ? {} : { model: edits.model }),
+            ...(provider !== undefined && (edits.provider !== undefined || keepQueued) ? { provider } : {}),
+            ...(model !== undefined && (edits.model !== undefined || keepQueued) ? { model } : {}),
             ...(edits.reasoningEffort === undefined ? {} : { reasoningEffort: edits.reasoningEffort }),
+            ...(accountChanged || (keepQueued && accountId !== null) ? { providerAccountId: accountId } : {}),
           },
           agent.serverId,
         );
       setEdits({});
-      if (accountChanged || (edits.provider !== undefined && edits.provider !== agent.provider)) {
-        const accountId = account === undefined || account === DEFAULT_PROVIDER_ACCOUNT_ID ? null : account;
-        if (accountChanged) await setAgentProviderAccount({ agentId: agent.id, accountId }, agent.serverId);
+      if (accountChanged || (edits.provider !== undefined && edits.provider !== savedProvider)) {
         setAccount(undefined);
         queryClient.setQueryData<HostProviderAccounts | null>(accountsKey, (current) =>
           current
@@ -308,14 +333,14 @@ function AgentForm({
             : current,
         );
       }
+      if (!accountChanged && edits.model !== undefined) void queryClient.invalidateQueries({ queryKey: accountsKey });
       if (photoChanged) {
         await setAgentAvatar(agent.id, photo ?? null, agent.serverId);
         setPhoto(undefined);
       }
       void haptics.notification("success");
     } catch (cause) {
-      void haptics.notification("error");
-      setError(errorMessage(cause, t("mobile.agent.edit.failed")));
+      fail(cause, errorMessage(cause, t("mobile.agent.edit.failed")));
     } finally {
       pending.current = false;
       setSaving(false);
@@ -420,11 +445,12 @@ function AgentForm({
           available={available}
           saving={saving}
           provider={provider}
-          foreignProvider={edits.provider === undefined ? agent.foreignProvider : undefined}
-          model={edits.model ?? agent.model}
-          reasoningEffort={edits.reasoningEffort ?? agent.reasoningEffort}
+          foreignProvider={edits.provider === undefined && !queued ? agent.foreignProvider : undefined}
+          model={edits.model ?? savedModel}
+          reasoningEffort={edits.reasoningEffort ?? savedEffort}
           accounts={providerAccounts}
           accountId={account ?? savedAccount}
+          poolModels={accountChanged || !provider ? [] : poolAccountModels(hostAccounts, provider, savedAccount)}
           workspaceOnly={adminSettings ? workspaceAccessEnforced(adminSettings) : false}
           onChange={(value) => {
             change(value);
@@ -432,10 +458,10 @@ function AgentForm({
           }}
           onAccountChange={(value) => {
             setAccount(value);
-            setError(null);
+            clear();
           }}
           fastMode={
-            provider === agent.provider && (edits.model ?? agent.model) === agent.model
+            provider === agent.provider && (edits.model ?? savedModel) === agent.model
               ? { agent, server: host, available }
               : undefined
           }
@@ -459,7 +485,11 @@ function AgentForm({
               <AgentTaskLimitField agent={agent} server={host} available={available} />
               <AgentNewChatAllowedField agent={agent} server={host} available={available} />
               <AgentPlanCardField agent={agent} server={host} available={available} />
-              <AgentBuiltinMemoryField agent={agent} server={host} available={available} />
+              {canManageAgentMemorySource(agent.serverId) ? (
+                <AgentMemorySourceField agent={agent} server={host} available={available} />
+              ) : (
+                <AgentBuiltinMemoryField agent={agent} server={host} available={available} />
+              )}
             </SettingsSection>
           ) : null}
           {showWorkspace ? (
@@ -490,6 +520,7 @@ function AgentForm({
       {page === "instructions" ? <AgentInstructionsFileEditor agent={agent} available={available} /> : null}
       {page === "tables" ? <AgentSharedTables agent={agent} available={available} /> : null}
       {page === "publish" ? <AgentPublish agent={agent} available={available} /> : null}
+      {page === "voice" ? <AgentLiveVoicePage agent={agent} available={available} /> : null}
       {page === "usage" ||
       page === "memories" ||
       page === "skills" ||
@@ -499,8 +530,12 @@ function AgentForm({
       page === "routine" ? (
         <AgentInformation agent={agent} available={available} section={page} />
       ) : null}
-      {!available ? <Typography.Paragraph>{t("mobile.agent.edit.unavailable")}</Typography.Paragraph> : null}
-      <SaveError error={error} />
+      {available ? null : showsOnline(host) ? (
+        <Typography.Paragraph>{t("mobile.agent.edit.unavailable")}</Typography.Paragraph>
+      ) : (
+        <UnavailableView cause="offline" message={t("mobile.agent.edit.offlineBody")} />
+      )}
+      <SaveError failure={failure} />
       {page === "info" || page === "appearance" || page === "runtime" ? (
         <SheetSaveAction
           dirty={dirty}
@@ -514,7 +549,7 @@ function AgentForm({
           <SettingsSection title={t("mobile.agent.groups.brain")}>
             <SettingsRow
               leading={<RowIcon icon={Cpu} />}
-              supportingText={agent.model}
+              supportingText={savedModel}
               onPress={() =>
                 router.push({
                   pathname: "/agent-info/[agentId]/runtime",
@@ -525,6 +560,7 @@ function AgentForm({
               <Typography.Paragraph>{t("mobile.agent.runtime.model")}</Typography.Paragraph>
             </SettingsRow>
             <AgentBackupModelsRow agent={agent} server={host} available={available} />
+            <AgentLiveVoiceRow agent={agent} />
           </SettingsSection>
           <SettingsSection title={t("mobile.agent.groups.knows")}>
             {canManageAgentInstructions(agent.serverId) ? (

@@ -7,6 +7,7 @@ import { AGENT_PROVIDERS } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import { Effect } from "effect";
 import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
+import { completeLines } from "./complete-lines";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/agent-delete-tool-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-delete-tool-"));
@@ -171,8 +172,7 @@ function toolLogs(): ToolLog[] {
   } catch {
     return [];
   }
-  return text
-    .split("\n")
+  return completeLines(text)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 }
@@ -206,6 +206,7 @@ const agents = new AgentService({
     mutate: (action, context) => library.mutate(action, context),
     removeAgent: (agentId) => library.removeAgent(agentId),
     fileAgents: () => Effect.succeed(new Map<string, string | null>()),
+    fileWorkflows: () => Effect.succeed(new Map()),
   },
   preferredProvider: "codex",
   offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "codex"),

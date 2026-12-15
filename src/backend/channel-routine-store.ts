@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type {
   ChannelRoutine,
   ChannelRoutineRun,
@@ -90,6 +91,11 @@ export class ChannelRoutineStore extends RoutineStore {
   ): WebhookReceiveResult<ChannelRoutineRun> {
     const result = this.receiveWebhookRow(channelId, routineId, event);
     return result.kind === "started" ? { kind: "started", run: toChannelRun(result.run) } : result;
+  }
+
+  recordDue({ channelId, ...fields }: ChannelRoutine, now: Date, skipReason: string | null): ChannelRoutineRun | null {
+    const run = this.recordDueRun({ ...fields, ownerId: channelId }, now, skipReason, randomUUID());
+    return run ? toChannelRun(run) : null;
   }
 
   attachRequest(runId: string, requestMessageId: string): ChannelRoutineRun {

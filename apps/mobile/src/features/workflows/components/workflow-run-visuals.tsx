@@ -1,9 +1,5 @@
 import type { WorkflowStep } from "@openbot/contracts/ipc";
 import { Typography } from "heroui-native";
-import CircleCheck from "lucide-react-native/icons/circle-check";
-import CircleX from "lucide-react-native/icons/circle-x";
-import LoaderCircle from "lucide-react-native/icons/loader-circle";
-import UserRoundCheck from "lucide-react-native/icons/user-round-check";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import Animated, {
@@ -17,10 +13,11 @@ import Animated, {
 import Svg, { Circle, Line, Rect } from "react-native-svg";
 import { useCSSVariable } from "uniwind";
 import { formatRunDuration } from "@/features/workflows/model/workflow-duration";
-import { STEP_STATUS_LABEL } from "@/features/workflows/model/workflow-steps";
+import { stepStatusLabel } from "@/features/workflows/model/workflow-steps";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { typeScale } from "@/shared/lib/type-scale";
+import { CircleCheck, CircleX, LoaderCircle, UserRoundCheck } from "@/shared/ui/icons";
 
 const AnimatedRect = Animated.createAnimatedComponent(Rect);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
@@ -141,7 +138,7 @@ function Spinner({ color }: { color: string }) {
             }
       }
     >
-      <LoaderCircle color={color} size={13} strokeWidth={2.2} />
+      <LoaderCircle color={color} size={13} />
     </Animated.View>
   );
 }
@@ -166,18 +163,19 @@ export function RunStepStatus({ step }: { step: WorkflowStep | undefined }) {
     "--openbot-danger-text",
   ]);
   const status = step?.status;
-  const elapsed = useElapsed(status === "running" ? (step?.startedAt ?? null) : null);
+  const timed = status === "running" && !step?.waiting;
+  const elapsed = useElapsed(timed ? (step?.startedAt ?? null) : null);
   const took = step?.startedAt && step.endedAt ? formatRunDuration(step.startedAt, step.endedAt, t) : null;
-  const label = status ? t(STEP_STATUS_LABEL[status]) : t("mobile.workflow.status.notRun");
+  const label = step ? t(stepStatusLabel(step)) : t("mobile.workflow.status.notRun");
   const icon =
     status === "running" ? (
       <Spinner color={String(secondary)} />
     ) : status === "approval" ? (
-      <UserRoundCheck color={String(warning)} size={13} strokeWidth={2.2} />
+      <UserRoundCheck color={String(warning)} size={13} />
     ) : status === "done" ? (
-      <CircleCheck color={String(success)} size={13} strokeWidth={2.2} />
+      <CircleCheck color={String(success)} size={13} />
     ) : status === "failed" ? (
-      <CircleX color={String(danger)} size={13} strokeWidth={2.2} />
+      <CircleX color={String(danger)} size={13} />
     ) : null;
   const tone =
     status === "approval"
@@ -195,7 +193,7 @@ export function RunStepStatus({ step }: { step: WorkflowStep | undefined }) {
         numberOfLines={1}
         style={[typeScale.small, { fontVariant: ["tabular-nums"] }]}
       >
-        {status === "running" ? (elapsed ?? label) : status === "done" ? (took ?? label) : label}
+        {timed ? (elapsed ?? label) : status === "done" ? (took ?? label) : label}
       </Typography.Paragraph>
     </View>
   );

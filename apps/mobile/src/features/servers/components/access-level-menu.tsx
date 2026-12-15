@@ -1,9 +1,9 @@
 import { Typography } from "heroui-native";
-import ChevronsUpDown from "lucide-react-native/icons/chevrons-up-down";
 import { View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { type MenuAction, MenuView } from "@/shared/components/menu-view";
 import { haptics } from "@/shared/lib/haptics";
+import { ChevronsUpDown } from "@/shared/ui/icons";
 
 const EXTRA_ID = "__extra";
 
@@ -82,7 +82,7 @@ export function AccessLevelMenu<T extends string>({
         <Typography.Paragraph className="min-w-0 shrink text-grouped-secondary" numberOfLines={1}>
           {text}
         </Typography.Paragraph>
-        <ChevronsUpDown color={muted} size={16} strokeWidth={1.75} />
+        <ChevronsUpDown color={muted} size={16} />
       </View>
     </MenuView>
   );

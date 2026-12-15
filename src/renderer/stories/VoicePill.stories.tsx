@@ -112,6 +112,8 @@ type Story = StoryObj<typeof meta>;
 
 export const Starting: Story = { args: { phase: "starting" } };
 
+export const DownloadingVoiceModel: Story = { args: { phase: "starting", downloadProgress: 42 } };
+
 export const PushToTalk: Story = { args: { muted: true } };
 
 export const Talking: Story = { args: { talking: true, levels: SPEECH } };
@@ -141,6 +143,15 @@ export const LiveVoice: Story = { args: { onCycleSpeed: undefined } };
 
 export const MicrophoneBlocked: Story = {
   args: { muted: true, error: "OpenBot cannot use the microphone. Allow it in System Settings." },
+};
+
+export const NotUnderstood: Story = {
+  args: {
+    talkMode: "open",
+    error:
+      "OpenBot could not understand this recording. Speak again, or check the language and the speech recognition model in Settings → Voice.",
+    onOpenVoiceSettings: fn(),
+  },
 };
 
 export const ServerOffline: Story = {

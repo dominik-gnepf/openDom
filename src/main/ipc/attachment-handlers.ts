@@ -38,12 +38,14 @@ import {
 } from "@openbot/contracts/team-protocol/workspace-directory-v1";
 import type { AppTranslate } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Effect, Schema } from "effect";
 import { app, type BrowserWindow, dialog, type OpenDialogOptions, shell } from "electron";
 import { type Zippable, zip } from "fflate";
 import type { AgentService } from "../../backend/agent-service";
 import { causeHelpers, runCauseEffect } from "../../backend/effect-boundary";
 import type { MailboxStore } from "../../backend/mailbox-store";
+import { openWithXdg } from "../external-link-opener";
 import { filePreviewFromBytes, localFilePreview, mimeTypeForName } from "../file-preview";
 import { filePreviewPages } from "../file-preview-pages";
 import { AttachmentDownloadStopped } from "../remote-attachment-cache";
@@ -69,6 +71,8 @@ import { type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
 import { routeToServer } from "./route-to-server";
 import { scopedHandler } from "./scoped-handler";
 
+const logger = createOpenBotLogger("attachments");
+
 export interface AttachmentIpcDependencies {
   service: Pick<
     AgentService,
@@ -89,6 +93,7 @@ export interface AttachmentIpcDependencies {
     | "downloadSharedFile"
     | "downloadWorkspaceFile"
     | "uploadAttachment"
+    | "finishAttachmentDraft"
   >;
   getMainWindow: () => BrowserWindow | null;
   translate: AppTranslate;
@@ -200,10 +205,12 @@ export function attachmentIpcHandlers({
       }),
       discardDraftAttachment: scopedHandler(parseAttachmentId, {
         local: (attachmentId) => runCauseEffect(service.discardDraftAttachment(attachmentId)),
-        remote: (attachmentId, serverId) =>
-          runCauseEffect(
+        remote: async (attachmentId, serverId) => {
+          await runCauseEffect(
             remoteServers.request(serverId, TEAM_API_ROUTES.attachment(attachmentId), decodeVoid, { method: "DELETE" }),
-          ),
+          );
+          remoteServers.finishAttachmentDraft(serverId, attachmentId);
+        },
       }),
       downloadAttachments: payloadHandler(agentRequest(parseDownloadAttachments), async (scoped) => {
         const parsed = scoped.payload;
@@ -288,10 +295,11 @@ export function attachmentIpcHandlers({
           );
         },
         remote: async (parsed, serverId) => {
+          const generation = filePreviewPages.generation;
           const downloaded = await runCauseEffect(
             remoteServers.downloadSharedFile(parsed.path, serverId, parsed.maxBytes),
           );
-          return filePreviewFromBytes(downloaded.name, downloaded.bytes);
+          return filePreviewFromBytes(downloaded.name, downloaded.bytes, generation);
         },
       }),
       previewWorkspaceFile: scopedHandler(parsePreviewWorkspaceFile, {
@@ -305,6 +313,7 @@ export function attachmentIpcHandlers({
           );
         },
         remote: async (parsed, serverId) => {
+          const generation = filePreviewPages.generation;
           const downloaded = await runCauseEffect(
             remoteServers.downloadWorkspaceFile(
               parsed.agentId,
@@ -314,7 +323,7 @@ export function attachmentIpcHandlers({
               parsed.exactPath === true,
             ),
           );
-          return filePreviewFromBytes(downloaded.name, downloaded.bytes);
+          return filePreviewFromBytes(downloaded.name, downloaded.bytes, generation);
         },
       }),
     },
@@ -387,16 +396,23 @@ async function cacheRemoteFile(
   cacheKeyInput: string,
   downloaded: { name: string; bytes: Uint8Array },
 ): Promise<string> {
-  const cacheRoot = join(app.getPath("userData"), directory);
-  await mkdir(cacheRoot, { recursive: true, mode: 0o700 });
   const cacheKey = createHash("sha256").update(cacheKeyInput).digest("hex");
-  const target = join(cacheRoot, `${cacheKey}-${safeFileName(downloaded.name) || "file"}`);
+  const cacheFolder = join(app.getPath("userData"), directory, cacheKey);
+  await mkdir(cacheFolder, { recursive: true, mode: 0o700 });
+  const target = join(cacheFolder, safeFileName(downloaded.name) || "file");
   await writeFile(target, downloaded.bytes, { mode: 0o600 });
   await chmod(target, 0o600);
   return target;
 }
 
 async function openPath(path: string): Promise<void> {
+  if (process.platform === "linux") {
+    await openWithXdg(path).catch((cause: unknown) => {
+      logger.warn("No app on this computer opened the file.", toLogValue(cause));
+      throw new Error(sourceText("error.attachment.noApp"));
+    });
+    return;
+  }
   const error = await shell.openPath(path);
   if (error) throw new Error(error);
 }
@@ -436,7 +452,7 @@ async function saveInDownloads(name: string, write: (path: string) => Promise<vo
   }
 }
 
-async function chooseSavePath(
+export async function chooseSavePath(
   mainWindow: BrowserWindow | null,
   translate: AppTranslate,
   suggestedName: string,
@@ -476,7 +492,7 @@ const uploadRemotePaths = Effect.fn("AttachmentIpc.uploadRemotePaths")(function*
         Effect.map((bytes) => ({
           name: basename(path),
           mimeType: mimeTypeForName(path),
-          bytes: new Uint8Array(bytes),
+          bytes,
         })),
       ),
     { concurrency: "unbounded" },
@@ -505,7 +521,7 @@ const uploadRemoteImports = Effect.fn("AttachmentIpc.uploadRemoteImports")(funct
         Effect.map((bytes) => ({
           name: basename(path),
           mimeType: mimeTypeForName(path),
-          bytes: new Uint8Array(bytes),
+          bytes,
         })),
       ),
     { concurrency: "unbounded" },

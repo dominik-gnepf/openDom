@@ -20,6 +20,7 @@ import {
 import type { MobileTextKey, MobileTranslate } from "@openbot/i18n/mobile";
 import { type RoutineDraftKind, routineScheduleToDraft } from "@openbot/team-client/routine-schedule-draft";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
+import type { AddKey } from "./workflow-add";
 import {
   GITHUB_ACTION_LABEL,
   GITHUB_EVENT_LABEL,
@@ -53,6 +54,7 @@ const TRIGGER_LABEL = {
   discord: "mobile.workflow.trigger.discord",
   telegram: "mobile.workflow.trigger.telegram",
   slack: "mobile.workflow.trigger.slack",
+  email: "mobile.workflow.trigger.email",
 } as const satisfies Record<WorkflowTriggerType, MobileTextKey>;
 
 export const RUN_STATUS_LABEL = {
@@ -73,6 +75,10 @@ export const STEP_STATUS_LABEL = {
   skipped: "mobile.workflow.status.skipped",
 } as const satisfies Record<WorkflowStepStatus, MobileTextKey>;
 
+export function stepStatusLabel(step: WorkflowStep): MobileTextKey {
+  return step.status === "running" && step.waiting ? "mobile.workflow.status.waiting" : STEP_STATUS_LABEL[step.status];
+}
+
 const REPEAT_LABEL = {
   once: "mobile.agent.record.repeat.once",
   hourly: "mobile.agent.record.repeat.hourly",
@@ -92,6 +98,7 @@ const TRIGGER_TEXT = {
   discord: "mobile.workflow.trigger.discordHint",
   telegram: "mobile.workflow.trigger.telegramHint",
   slack: "mobile.workflow.trigger.slackHint",
+  email: "mobile.workflow.trigger.emailHint",
 } as const satisfies Record<WorkflowTriggerType, MobileTextKey>;
 
 export const VERSION_KIND_LABEL = {
@@ -161,6 +168,10 @@ export function kindLabel(kind: WorkflowNodeKind, t: MobileTranslate): string {
   return t(KIND_LABEL[kind]);
 }
 
+export function addKeyLabel(key: AddKey, t: MobileTranslate): string {
+  return key === "video" ? t("mobile.workflow.kind.video") : kindLabel(key, t);
+}
+
 export function stepLabel(node: WorkflowNode, agents: readonly MobileAgent[], t: MobileTranslate): string {
   if (node.kind === "trigger") return t(TRIGGER_LABEL[triggerType(node)]);
   if (node.kind === "agent") {
@@ -198,6 +209,8 @@ function outputText(node: WorkflowNode, t: MobileTranslate): string {
       return t("mobile.workflow.telegram.outputSummary", { action: t(TELEGRAM_ACTION_LABEL[telegramAction(node)]) });
     case "slack":
       return t("mobile.workflow.slack.outputSummary", { action: t(SLACK_ACTION_LABEL[slackAction(node)]) });
+    case "email":
+      return t("mobile.workflow.output.email");
     default:
       return t("mobile.workflow.output.notify");
   }
@@ -219,12 +232,24 @@ export function stepText(node: WorkflowNode, t: MobileTranslate): string {
       return fieldText(node, "text") || t("mobile.workflow.step.textEmpty");
     case "output":
       return outputText(node, t);
+    case "image":
+      return (
+        fieldText(node, "prompt") ||
+        t(
+          fieldText(node, "media") === "video"
+            ? "mobile.workflow.step.videoDefault"
+            : "mobile.workflow.step.imageDefault",
+        )
+      );
+    case "asset":
+      return fieldText(node, "file") || t("mobile.workflow.step.assetDefault");
     default:
       return t("mobile.workflow.step.computerOnly");
   }
 }
 
 export function stepProblem(node: WorkflowNode, agents: readonly MobileAgent[], t: MobileTranslate): string | null {
+  if (node.kind === "asset") return fieldText(node, "fileId") ? null : t("mobile.workflow.problem.noAsset");
   if (node.kind !== "agent") return null;
   const agentId = fieldText(node, "agentId");
   if (!agentId) return t("mobile.workflow.problem.noAgent");

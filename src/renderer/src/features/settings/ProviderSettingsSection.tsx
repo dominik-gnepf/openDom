@@ -15,6 +15,7 @@ import {
   type ProviderRuntimeDownload,
   type ProviderRuntimeStatus,
   type SaveCustomProviderInput,
+  savedCustomModelId,
   type UpdateCustomProviderInput,
 } from "@openbot/contracts/ipc";
 import { Text } from "@openbot/ui";
@@ -51,30 +52,34 @@ import {
   type ProviderKeyApi,
 } from "@openbot/ui/features/settings/OpenCodeKeyDialog";
 import {
-  type ProviderClaudeCompactWindow,
   type ProviderClaudeUserSetup,
+  type ProviderCompactionSize,
   type ProviderDefaultChoice,
   type ProviderEnvironmentControl,
   type ProviderModelVisibilityControl,
   type ProviderPromptCache,
   type ProviderSettingsDetail,
   ProviderSettingsPage,
+  type ProviderSwitchSetting,
 } from "@openbot/ui/features/settings/ProviderSettingsPage";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, Show, untrack } from "solid-js";
 import { ProviderSignInDialogs } from "../../components/ProviderSignInDialogs";
 import type { ProviderConnectionApi } from "../../components/provider-connection-api";
+import { useLayout } from "../../layout";
 import { createCustomProviderHostState } from "../custom-providers/custom-provider-host-state";
-import {
-  createProviderClaudeCompactWindow,
-  type ProviderClaudeCompactWindowSource,
-} from "./provider-claude-compact-window";
 import { createProviderClaudeUserSetup, type ProviderClaudeUserSetupSource } from "./provider-claude-user-setup";
+import {
+  createProviderContextCompactionSizes,
+  type ProviderContextCompactionSizesSource,
+} from "./provider-context-compaction-sizes";
 import { createProviderEnvironment, type ProviderEnvironmentSource } from "./provider-environment";
 import { createHostDefaultProvider, type HostDefaultProviderSource } from "./provider-host-default";
 import { createProviderModelVisibility, type ProviderModelVisibilitySource } from "./provider-model-visibility";
 import { createProviderPromptCache, type ProviderPromptCacheSource } from "./provider-prompt-cache";
+import { createProviderPromptSuggestions, type ProviderPromptSuggestionsSource } from "./provider-prompt-suggestions";
+import { createProviderVoiceAudio, type ProviderVoiceAudioSource } from "./provider-voice-audio";
 import { createSettingsGeneralStore, type SettingsGeneralStore } from "./stores/general-store";
 
 interface DefaultProviderSettings extends Pick<AppSetupState, "preferredProvider" | "preferredModel"> {
@@ -100,6 +105,7 @@ interface ProviderSettingsSectionProps {
   customProviders?: readonly CustomProviderSummary[] | undefined;
   onDeleteCustomProvider?: ((id: string) => Promise<CustomProviderRestart>) | undefined;
   onUpdateCustomProvider?: ((input: UpdateCustomProviderInput) => Promise<CustomProviderRestart>) | undefined;
+  refreshCustomProviders?: (() => void) | undefined;
   localEndpoints?: boolean | undefined;
   customProviderHarnessChoice?: boolean | undefined;
   onSignInProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
@@ -115,13 +121,16 @@ interface ProviderSettingsSectionProps {
   onDetailChange?: ((detail: ProviderSettingsDetail | null) => void) | undefined;
   promptCache?: ProviderPromptCache | undefined;
   claudeUserSetup?: ProviderClaudeUserSetup | undefined;
-  claudeCompactWindow?: ProviderClaudeCompactWindow | undefined;
+  promptSuggestions?: ProviderSwitchSetting | undefined;
+  voiceAudio?: ((provider: AgentProviderId) => ProviderSwitchSetting | undefined) | undefined;
+  compactionSize?: ((provider: AgentProviderId) => ProviderCompactionSize | undefined) | undefined;
   environment?: ((provider: AgentProviderId) => ProviderEnvironmentControl | undefined) | undefined;
   modelVisibility?: ((provider: AgentProviderId) => ProviderModelVisibilityControl) | undefined;
 }
 
 function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
   const i18n = useText();
+  const layout = useLayout();
   const customProviders = () => props.customProviders ?? [];
   const [saving, setSaving] = createStore<{
     pending: { provider: AgentProviderId; custom: boolean } | null;
@@ -149,7 +158,7 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
   const firstEndpointModel = () => {
     const endpoint = customProviders().find((item) => item.models.length > 0);
     const firstModel = endpoint?.models[0];
-    return endpoint && firstModel ? `${endpoint.id}/${firstModel.id}` : null;
+    return endpoint && firstModel ? savedCustomModelId(endpoint.id, endpoint.harness, firstModel.id) : null;
   };
 
   async function selectProvider(
@@ -189,7 +198,11 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
   async function selectSavedEndpoint(value: SaveCustomProviderInput): Promise<void> {
     const firstModel = value.models[0];
     if (props.defaultProvider && firstModel) {
-      await selectProvider(value.harness ?? DEFAULT_CUSTOM_PROVIDER_HARNESS, true, `${value.id}/${firstModel.id}`);
+      await selectProvider(
+        value.harness ?? DEFAULT_CUSTOM_PROVIDER_HARNESS,
+        true,
+        savedCustomModelId(value.id, value.harness, firstModel.id),
+      );
     }
   }
   const detectedApi = createMemo((): DetectedProviderApi | undefined => {
@@ -220,15 +233,22 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
     },
     onUpdated: (input) => {
       const provider = props.defaultProvider?.preferredProvider ?? null;
-      const model = isCustomProviderHarness(provider) ? props.defaultProvider?.preferredModel : null;
-      if (!provider || !model?.startsWith(`${input.id}/`)) return;
-      if (!input.models.some((item) => model === `${input.id}/${item.id}`)) {
+      if (!isCustomProviderHarness(provider)) return;
+      const model = props.defaultProvider?.preferredModel;
+      if (!model?.startsWith(`${input.id}/`)) return;
+      const kept = input.models.find((item) => model === savedCustomModelId(input.id, provider, item.id));
+      if (!kept) {
         void selectProvider(provider, false, null);
       } else if (input.harness && input.harness !== provider) {
-        void selectProvider(input.harness, true, model);
+        void selectProvider(input.harness, true, savedCustomModelId(input.id, input.harness, kept.id));
       }
     },
   });
+  function openAddCustomProvider(): void {
+    props.refreshCustomProviders?.();
+    if (props.detectedProviderApi) setChoosing(true);
+    else host.openForm();
+  }
   const editing = () => host.state.editing;
   const editDraft = () => {
     const provider = editing();
@@ -256,6 +276,7 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
         }
         disabled={Boolean(saving.pending)}
         usage={props.usage}
+        usagePace={{ shown: layout.usagePaceShown(), onChange: layout.setUsagePaceShown }}
         customProviders={customProviders()}
         customProviderHarnesses={Boolean(harnesses())}
         onDownloadProvider={props.onDownloadProvider ? downloadProvider : undefined}
@@ -270,9 +291,7 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
         connection={props.connection}
         onCancelProviderSignIn={props.onCancelProviderSignIn}
         onInstallProvider={props.onInstallProvider}
-        onAddCustomProvider={
-          props.onAddCustomProvider ? (props.detectedProviderApi ? () => setChoosing(true) : host.openForm) : undefined
-        }
+        onAddCustomProvider={props.onAddCustomProvider ? openAddCustomProvider : undefined}
         onEditCustomProvider={props.onUpdateCustomProvider ? host.openEdit : undefined}
         onRemoveCustomProvider={props.onDeleteCustomProvider ? (provider) => void host.remove(provider) : undefined}
         removingCustomProvider={host.state.removing}
@@ -282,7 +301,9 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
         onDetailChange={props.onDetailChange}
         promptCache={props.promptCache}
         claudeUserSetup={props.claudeUserSetup}
-        claudeCompactWindow={props.claudeCompactWindow}
+        promptSuggestions={props.promptSuggestions}
+        voiceAudio={props.voiceAudio}
+        compactionSize={props.compactionSize}
         environment={props.environment}
         modelVisibility={props.modelVisibility}
         footer={
@@ -304,7 +325,15 @@ function ProviderSettingsSection(props: ProviderSettingsSectionProps) {
               )}
             </Show>
             <Show when={props.acpRegistry} keyed>
-              {(api) => <AcpRegistrySettings api={api} />}
+              {(api) => (
+                <AcpRegistrySettings
+                  api={api}
+                  takenAgentIds={[
+                    ...(props.takenAgentIds ?? []),
+                    ...(props.customAgents?.agents.map((agent) => agent.id) ?? []),
+                  ]}
+                />
+              )}
             </Show>
             <Show when={props.customAgents}>{(api) => <CustomAgentSettings api={api()} />}</Show>
             {props.detectionSettings}
@@ -482,7 +511,7 @@ export interface HostProviderSettings {
   agentStatus: AgentStatus;
   providerRuntimeStatuses?: Partial<Record<AgentProviderId, ProviderRuntimeStatus>> | undefined;
   providerAvailableVersions?: Partial<Record<AgentProviderId, string | null>> | undefined;
-  onDownloadProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
+  onDownloadProvider?: ((provider: AgentProviderId, presentation?: "inline") => void | Promise<void>) | undefined;
   onCancelProviderDownload?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
   onUpdateProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
   onRestartProvider?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
@@ -490,6 +519,7 @@ export interface HostProviderSettings {
   onChooseInstalledCli?: ((provider: ManagedProviderId, installed: boolean) => void | Promise<void>) | undefined;
   offProviders?: readonly AgentProviderId[] | undefined;
   providerUsers?: Partial<Record<AgentProviderId, readonly string[]>> | undefined;
+  providerEndpointWaits?: Partial<Record<AgentProviderId, readonly string[]>> | undefined;
   providerAccountUsers?: Partial<Record<AgentProviderId, Readonly<Record<string, readonly string[]>>>> | undefined;
   accountActions?: ProviderAccountActions | undefined;
   onSetProviderOn?: ((provider: AgentProviderId, on: boolean) => void | Promise<void>) | undefined;
@@ -513,6 +543,7 @@ export interface HostProviderSettings {
   onDetectionSettingsChange?: ((value: ProviderDetectionSettingsValue) => void) | undefined;
   detectionSettingsError?: string | null | undefined;
   onShown?: (() => void) | undefined;
+  refreshCustomProviders?: (() => void) | undefined;
   usage?: readonly AccountUsageProviderRow[] | undefined;
 }
 
@@ -523,7 +554,9 @@ export function HostProviderSettingsPanel(
     onDetailChange?: ((detail: ProviderSettingsDetail | null) => void) | undefined;
     promptCache?: ProviderPromptCacheSource | undefined;
     claudeUserSetup?: ProviderClaudeUserSetupSource | undefined;
-    claudeCompactWindow?: ProviderClaudeCompactWindowSource | undefined;
+    promptSuggestions?: ProviderPromptSuggestionsSource | undefined;
+    voiceAudio?: ProviderVoiceAudioSource | undefined;
+    compactionSizes?: ProviderContextCompactionSizesSource | undefined;
     providerEnvironment?: ProviderEnvironmentSource | undefined;
     modelVisibility?: ProviderModelVisibilitySource | undefined;
     hostDefaultProvider?: HostDefaultProviderSource | undefined;
@@ -542,8 +575,16 @@ export function HostProviderSettingsPanel(
     () => props.claudeUserSetup,
     () => props.agentStatus,
   );
-  const claudeCompactWindow = createProviderClaudeCompactWindow(
-    () => props.claudeCompactWindow,
+  const promptSuggestions = createProviderPromptSuggestions(
+    () => props.promptSuggestions,
+    () => props.agentStatus,
+  );
+  const voiceAudio = createProviderVoiceAudio(
+    () => props.voiceAudio,
+    () => props.agentStatus,
+  );
+  const compactionSize = createProviderContextCompactionSizes(
+    () => props.compactionSizes,
     () => props.agentStatus,
   );
   const environment = createProviderEnvironment(
@@ -581,6 +622,9 @@ export function HostProviderSettingsPanel(
     get providerUsers() {
       return props.providerUsers;
     },
+    get providerEndpointWaits() {
+      return props.providerEndpointWaits;
+    },
     get providerAccountUsers() {
       return props.providerAccountUsers;
     },
@@ -607,6 +651,7 @@ export function HostProviderSettingsPanel(
         customProviders={props.customProviders}
         onDeleteCustomProvider={props.onDeleteCustomProvider}
         onUpdateCustomProvider={props.onUpdateCustomProvider}
+        refreshCustomProviders={props.refreshCustomProviders}
         localEndpoints={props.hostName === undefined}
         customProviderHarnessChoice={props.customProviderHarnessChoice}
         accountActions={props.accountActions}
@@ -620,7 +665,9 @@ export function HostProviderSettingsPanel(
         onDetailChange={props.onDetailChange}
         promptCache={promptCache()}
         claudeUserSetup={claudeUserSetup()}
-        claudeCompactWindow={claudeCompactWindow()}
+        promptSuggestions={promptSuggestions()}
+        voiceAudio={voiceAudio()}
+        compactionSize={compactionSize()}
         environment={environment()}
         modelVisibility={modelVisibility()}
         detectionSettings={

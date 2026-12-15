@@ -1,6 +1,11 @@
 import type { ProviderLogoVariant } from "@openbot/brand";
 import { isKnownAgentProvider } from "@openbot/contracts/agent-providers";
-import { isAgentProviderRef, WORKFLOW_STEP_NAME_FIELD } from "@openbot/contracts/ipc";
+import {
+  isAgentProviderRef,
+  parseWorkflowAnswerSpec,
+  WORKFLOW_ANSWER_FIELD,
+  WORKFLOW_STEP_NAME_FIELD,
+} from "@openbot/contracts/ipc";
 import type { AppFormat, AppTextKey, AppTranslate } from "@openbot/i18n";
 import {
   Button,
@@ -32,7 +37,7 @@ import {
   Type,
 } from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
-import { children, createEffect, createSignal, createStore, For, onSettled, Show, untrack } from "solid-js";
+import { children, createEffect, createSignal, createStore, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import type { AgentProfile } from "../../data";
 import { useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
@@ -41,10 +46,12 @@ import { PickerMenu } from "./WorkflowPicker";
 import {
   customStepName,
   Hint,
+  makingTake,
   PORT_NAME,
   resizeCursor,
   resizeHandles,
   resultValue,
+  showsStrip,
   useBoard,
   type WfnBoard,
   type WfnFieldValue,
@@ -65,6 +72,38 @@ export type NoteTone = "yellow" | "orange" | "red" | "pink" | "blue" | "teal" | 
 export type CanvasColor = "ink" | NoteTone;
 export type ShapeKind = "rectangle" | "circle" | "diamond" | "triangle" | "inverted" | "oval" | "star";
 type BlockKind = "trigger" | "condition" | "output" | "approval" | "note" | "shape";
+
+const readClock = () => ({ wall: Date.now() });
+
+function createSharedClock(intervalMs: number) {
+  const [now, setNow] = createSignal(readClock());
+  let users = 0;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const subscribe = () => {
+    users += 1;
+    setNow(readClock());
+    if (users === 1) timer = setInterval(() => setNow(readClock()), intervalMs);
+    return () => {
+      users -= 1;
+      if (users !== 0 || timer === undefined) return;
+      clearInterval(timer);
+      timer = undefined;
+    };
+  };
+  const read = () => {
+    const value = now();
+    return users === 0 ? readClock() : value;
+  };
+  return { now: read, subscribe };
+}
+
+const runTimeClock = createSharedClock(100);
+const workflowClock = createSharedClock(250);
+
+const savedTime = (at: string | undefined) => {
+  const time = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isFinite(time) ? time : undefined;
+};
 
 export function PortIcon(props: { type: WfnPortType }) {
   return (
@@ -139,7 +178,13 @@ export function Toolbar(props: { id: string; children: JSX.Element }) {
   onSettled(() => {
     const target = element;
     if (!target) return;
-    const observer = new ResizeObserver(() => setBar({ width: target.offsetWidth, height: target.offsetHeight }));
+    const observer = new ResizeObserver(() => {
+      const width = target.offsetWidth;
+      const height = target.offsetHeight;
+      const previous = bar();
+      if (previous?.width === width && previous.height === height) return;
+      setBar({ width, height });
+    });
     observer.observe(target);
     return () => observer.disconnect();
   });
@@ -153,7 +198,7 @@ export function Toolbar(props: { id: string; children: JSX.Element }) {
       class="wfn-toolbar"
       data-wfn-portal=""
       data-side={below() ? "below" : undefined}
-      data-strip={below() && board.results(props.id).length > 1 ? "" : undefined}
+      data-strip={below() && board.listsResults(props.id) && board.results(props.id).length > 1 ? "" : undefined}
     >
       {props.children}
     </div>
@@ -206,6 +251,12 @@ export function download(url: string, name: string) {
   link.href = url;
   link.download = name;
   link.click();
+}
+
+export function downloadMedia(board: WfnBoard, attachmentId: string, url: string, name: string) {
+  const save = board.catalogs().download;
+  if (save) void save(attachmentId).catch(() => undefined);
+  else download(url, name);
 }
 
 export function NodeToolbar(props: {
@@ -506,31 +557,23 @@ function StepName(props: { id: string; kind: string }) {
 function RunTime(props: { id: string }) {
   const board = useBoard();
   const { t, format } = useText();
-  const [clock, setClock] = createStore({ ms: 0, done: false });
+  const [clock, setClock] = createStore<{ startMs: number | undefined; finishedMs: number; done: boolean }>({
+    startMs: undefined,
+    finishedMs: 0,
+    done: false,
+  });
   let start = 0;
+  const savedStart = () => savedTime(board.startedAt(props.id));
   createEffect(
     () => board.status(props.id),
     (status, before) => {
       if (status === "running") {
-        start = performance.now();
-        setClock((draft) => {
-          draft.ms = 0;
-          draft.done = false;
-        });
-        const timer = setInterval(
-          () =>
-            setClock((draft) => {
-              draft.ms = performance.now() - start;
-            }),
-          100,
-        );
-        return () => clearInterval(timer);
+        start = untrack(savedStart) ?? Date.now();
+        setClock(() => ({ startMs: start, finishedMs: 0, done: false }));
+        return runTimeClock.subscribe();
       }
       if (status === "done" && before === "running") {
-        setClock((draft) => {
-          draft.ms = performance.now() - start;
-          draft.done = true;
-        });
+        setClock(() => ({ startMs: start, finishedMs: Math.max(0, Date.now() - start), done: true }));
         const timer = setTimeout(
           () =>
             setClock((draft) => {
@@ -546,6 +589,18 @@ function RunTime(props: { id: string }) {
       return undefined;
     },
   );
+  createEffect(savedStart, (at) => {
+    if (at === undefined) return;
+    start = at;
+    setClock((draft) => {
+      draft.startMs = at;
+    });
+  });
+  const elapsedMs = () => {
+    if (clock.done) return clock.finishedMs;
+    const startMs = clock.startMs;
+    return startMs === undefined ? 0 : Math.max(0, runTimeClock.now().wall - startMs);
+  };
   return (
     <Show
       when={board.status(props.id) === "running" || clock.done}
@@ -563,7 +618,10 @@ function RunTime(props: { id: string }) {
           <CircleCheck aria-hidden="true" />
         </Show>
         {t("workflow.node.runTime", {
-          seconds: format.number(clock.ms / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+          seconds: format.number(elapsedMs() / 1000, {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          }),
         })}
       </span>
     </Show>
@@ -576,6 +634,12 @@ export function ResultField(props: { id: string; running: boolean }) {
   const value = () => resultValue(board.shown(props.id)) ?? "";
   const failure = () => resultFailure(board, props.id);
   const live = () => (props.running ? board.progress(props.id) : undefined);
+  const answer = () => {
+    const text = value();
+    const spec = board.field(props.id, WORKFLOW_ANSWER_FIELD);
+    const givesAnswer = typeof spec === "string" && parseWorkflowAnswerSpec(spec).fields.length > 0;
+    return text && givesAnswer ? answerEntries(t, text) : undefined;
+  };
   return (
     <Show when={value() || failure() || props.running}>
       <Field class="wfn-field-result">
@@ -593,7 +657,20 @@ export function ResultField(props: { id: string; running: boolean }) {
         </div>
         <div class="wfn-result-body" data-running={props.running ? "" : undefined} data-live={live() ? "" : undefined}>
           <Show when={value() || failure()}>
-            <p data-failed={value() ? undefined : ""}>{value() || failure()}</p>
+            <p data-failed={value() ? undefined : ""}>
+              <Show when={answer()} fallback={value() || failure()}>
+                {(entries) => (
+                  <For each={entries()}>
+                    {(entry) => (
+                      <span class="wfn-result-answer">
+                        <span class="wfn-result-answer-name">{entry.name}</span>
+                        <span class="wfn-result-answer-value">{entry.text}</span>
+                      </span>
+                    )}
+                  </For>
+                )}
+              </Show>
+            </p>
           </Show>
           <Show when={props.running}>
             <ResultPending />
@@ -605,6 +682,31 @@ export function ResultField(props: { id: string; running: boolean }) {
   );
 }
 
+type AnswerEntry = { name: string; text: string };
+
+function answerEntries(t: AppTranslate, value: string): AnswerEntry[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const entries = Object.entries(parsed).flatMap(([name, item]) => {
+    const text = answerText(t, item);
+    return text ? [{ name, text }] : [];
+  });
+  return entries.length > 0 ? entries : undefined;
+}
+
+function answerText(t: AppTranslate, value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return value ? t("workflow.node.result.yes") : t("workflow.node.result.no");
+  if (Array.isArray(value)) return value.map((item) => answerText(t, item)).join("\n");
+  return value === null || value === undefined ? "" : JSON.stringify(value);
+}
+
 function resultFailure(board: WfnBoard, id: string): string | undefined {
   const shown = board.shown(id);
   if (shown?.failed) return shown.value;
@@ -614,14 +716,53 @@ function resultFailure(board: WfnBoard, id: string): string | undefined {
 export function FailureAlert(props: { id: string; running: boolean }) {
   const board = useBoard();
   return (
-    <Show when={props.running ? undefined : resultFailure(board, props.id)}>
+    <Show when={props.running ? undefined : resultFailure(board, props.id)} keyed>
       {(failure) => (
-        <p class="wfn-alert" data-tone="danger">
-          <CircleX aria-hidden="true" />
-          <span class="wfn-alert-text">{failure()}</span>
-        </p>
+        <div class="wfn-alert" data-tone="danger">
+          <CircleX class="wfn-alert-icon-first-line" aria-hidden="true" />
+          <ClampedText class="wfn-alert-clamp" value={failure} />
+        </div>
       )}
     </Show>
+  );
+}
+
+export function ClampedText(props: { value: string; class?: string }) {
+  const { t } = useText();
+  const [open, setOpen] = createSignal(false);
+  const [overflows, setOverflows] = createSignal(false);
+  let body: HTMLDivElement | undefined;
+  const measure = () => {
+    if (body && !open()) setOverflows(body.scrollHeight > body.clientHeight + 1);
+  };
+  const resize = new ResizeObserver(measure);
+  onCleanup(() => resize.disconnect());
+  return (
+    <div class={props.class ?? "wfn-step-text"} data-clamped={overflows() && !open() ? "" : undefined}>
+      <div
+        ref={(element) => {
+          body = element;
+          resize.observe(element);
+        }}
+        class="wfn-step-text-body"
+        data-open={open() ? "" : undefined}
+      >
+        {props.value}
+      </div>
+      <Show when={overflows()}>
+        <Button
+          variant="link"
+          size="xs"
+          class="wfn-step-text-toggle"
+          aria-expanded={open() ? "true" : "false"}
+          onClick={() => {
+            setOpen((value) => !value);
+          }}
+        >
+          {open() ? t("workflow.node.settings.showLess") : t("workflow.node.settings.showMore")}
+        </Button>
+      </Show>
+    </div>
   );
 }
 
@@ -688,7 +829,7 @@ function ResultStrip(props: { id: string; thumb?: ((result: WfnResult) => string
   };
   let items: HTMLSpanElement | undefined;
   createEffect(
-    () => (list().length > 1 ? board.shown(props.id)?.id : undefined),
+    () => (showsStrip(board, props.id) ? (makingTake(board, props.id)?.id ?? board.shown(props.id)?.id) : undefined),
     (id, before) => {
       const item = id ? items?.querySelector<HTMLElement>('[aria-pressed="true"]') : null;
       if (!items || !item) return;
@@ -717,7 +858,7 @@ function ResultStrip(props: { id: string; thumb?: ((result: WfnResult) => string
     items.scrollLeft += step;
   };
   return (
-    <Show when={list().length > 1}>
+    <Show when={showsStrip(board, props.id)}>
       <fieldset class="wfn-strip" aria-label={t("workflow.node.result.list")}>
         <Button
           variant="ghost"
@@ -745,7 +886,11 @@ function ResultStrip(props: { id: string; thumb?: ((result: WfnResult) => string
                     name: resultName(t, result),
                     time: resultTime(format, result.at),
                   })}
-                  aria-pressed={result.id === board.shown(props.id)?.id ? "true" : "false"}
+                  aria-pressed={
+                    makingTake(board, props.id) === undefined && result.id === board.shown(props.id)?.id
+                      ? "true"
+                      : "false"
+                  }
                   data-failed={result.failed ? "" : undefined}
                   onClick={() => board.pick(props.id, result.id)}
                 >
@@ -763,6 +908,16 @@ function ResultStrip(props: { id: string; thumb?: ((result: WfnResult) => string
               </Hint>
             )}
           </For>
+          <For each={board.pending(props.id)} keyed={(take) => take.id}>
+            {(take, at) => (
+              <PendingTake
+                number={list().length + at() + 1}
+                since={take().at}
+                current={makingTake(board, props.id)?.id === take().id}
+                onPick={() => board.pick(props.id, take().id)}
+              />
+            )}
+          </For>
         </span>
         <Button
           variant="ghost"
@@ -778,6 +933,68 @@ function ResultStrip(props: { id: string; thumb?: ((result: WfnResult) => string
   );
 }
 
+function PendingTake(props: { number: number; since: string; current: boolean; onPick: () => void }) {
+  const { t } = useText();
+  const since = useSince(() => props.since);
+  const seconds = () => since() ?? 0;
+  const label = () => t("workflow.media.takeMaking", { number: props.number, time: clock(seconds()) });
+  return (
+    <Hint label={label()}>
+      <LabelTooltipTrigger
+        type="button"
+        class="wfn-strip-item wfn-strip-take"
+        aria-label={label()}
+        aria-pressed={props.current ? "true" : "false"}
+        onClick={props.onPick}
+      >
+        <svg class="wfn-take-ring" viewBox="0 0 36 36" aria-hidden="true">
+          <circle class="wfn-take-track" cx="18" cy="18" r="16" pathLength="100" />
+          <circle class="wfn-take-fill" cx="18" cy="18" r="16" pathLength="100" />
+        </svg>
+        <span class="wfn-take-label" aria-hidden="true">
+          {clock(seconds())}
+        </span>
+      </LabelTooltipTrigger>
+    </Hint>
+  );
+}
+
+export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+export function useElapsed(running: () => boolean, since: () => string | undefined) {
+  const [span, setSpan] = createSignal<{ start: number; end: number | undefined }>();
+  const savedStart = () => savedTime(since());
+  createEffect(running, (on) => {
+    if (!on) {
+      setSpan((current) => current && { start: current.start, end: untrack(() => workflowClock.now().wall) });
+      return;
+    }
+    setSpan({ start: untrack(savedStart) ?? Date.now(), end: undefined });
+    return workflowClock.subscribe();
+  });
+  createEffect(savedStart, (at) => {
+    if (at === undefined) return;
+    setSpan((current) => (current?.end === undefined ? { start: at, end: undefined } : current));
+  });
+  return () => {
+    const current = span();
+    if (!current) return 0;
+    const end = current.end ?? workflowClock.now().wall;
+    return Math.max(0, Math.floor((end - current.start) / 1000));
+  };
+}
+
+export function useSince(since: () => string | undefined) {
+  createEffect(since, (at) => {
+    if (at === undefined) return;
+    return workflowClock.subscribe();
+  });
+  return () => {
+    const at = since();
+    return at === undefined ? undefined : Math.max(0, Math.floor((workflowClock.now().wall - Date.parse(at)) / 1000));
+  };
+}
+
 export function useStepRun(id: string) {
   const board = useBoard();
   return {
@@ -785,6 +1002,22 @@ export function useStepRun(id: string) {
     start: () => board.runStep(id),
     stop: () => stopOf(board, id),
   };
+}
+
+export function RunReason(props: { reason: AppTextKey | undefined; children: JSX.Element }) {
+  const { t } = useText();
+  const button = children(() => props.children);
+  return (
+    <Show when={props.reason} fallback={button()}>
+      {(reason) => (
+        <Hint label={t(reason())}>
+          <LabelTooltipTrigger as="span" tabindex={0} class="wfn-run-reason" aria-label={t(reason())}>
+            {button()}
+          </LabelTooltipTrigger>
+        </Hint>
+      )}
+    </Show>
+  );
 }
 
 export function stopOf(board: WfnBoard, id: string) {

@@ -13,6 +13,7 @@ import {
   type CreateAgentInput,
   canAdministerServer,
   conversationMessageSender,
+  DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX,
   HOSTED_SITE_EVENT_ITEM_TYPE_PREFIX,
   isAgentModel,
   isAgentProvider,
@@ -41,7 +42,10 @@ import {
   supportsTeamSemanticTags,
   TEAM_AGENT_CREATE_MODEL_CAPABILITY,
 } from "@openbot/contracts/team-protocol/current";
+import { DASHBOARD_PAGES_CAPABILITY } from "@openbot/contracts/team-protocol/dashboard-pages-v1";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
+import { PROVIDER_MANY_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-many-accounts-v1";
+import { PROVIDER_MANY_ACCOUNTS_V2_CAPABILITY } from "@openbot/contracts/team-protocol/provider-many-accounts-v2";
 import { ROUTINE_QUIET_ANSWERS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-quiet-answers-v1";
 import { SETTING_LINK_MARKERS_CAPABILITY } from "@openbot/contracts/team-protocol/setting-link-markers-v1";
 import { teamSideRouteCodec } from "@openbot/contracts/team-protocol/side-routes";
@@ -198,6 +202,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
   excludeHostedSiteEvents: boolean;
   excludeRoutineQuietAnswers: boolean;
   excludeSettingLinks?: boolean;
+  excludeDashboardPageEvents?: boolean;
 } {
   return {
     excludeRoutineEvents: !capabilities.has("routine-event-markers"),
@@ -205,6 +210,7 @@ export function markerExclusionsForCapabilities(capabilities: ReadonlySet<string
     excludeHostedSiteEvents: !capabilities.has("hosted-site-event-markers"),
     excludeRoutineQuietAnswers: !capabilities.has(ROUTINE_QUIET_ANSWERS_CAPABILITY),
     excludeSettingLinks: !capabilities.has(SETTING_LINK_MARKERS_CAPABILITY),
+    excludeDashboardPageEvents: !capabilities.has(DASHBOARD_PAGES_CAPABILITY),
   };
 }
 
@@ -220,6 +226,7 @@ export function markerSupported(itemType: string | undefined, capabilities: Read
     return capabilities.has("hosted-site-event-markers");
   }
   if (itemType?.startsWith(SETTING_LINK_ITEM_TYPE_PREFIX)) return capabilities.has(SETTING_LINK_MARKERS_CAPABILITY);
+  if (itemType?.startsWith(DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX)) return capabilities.has(DASHBOARD_PAGES_CAPABILITY);
   return true;
 }
 
@@ -322,6 +329,8 @@ export async function readJson(request: IncomingMessage): Promise<DynamicRecord>
         channelIsolation: capabilities.has(CHANNEL_ISOLATION_CAPABILITY),
         channelPicture: capabilities.has(CHANNEL_PICTURE_CAPABILITY),
         channelBrowser: capabilities.has(CHANNEL_BROWSER_CAPABILITY),
+        providerManyAccounts: capabilities.has(PROVIDER_MANY_ACCOUNTS_CAPABILITY),
+        providerManyAccountsV2: capabilities.has(PROVIDER_MANY_ACCOUNTS_V2_CAPABILITY),
       });
       if (!isDynamicRecord(input)) throw new Error("Invalid side-protocol request.");
       return input;
@@ -533,31 +542,97 @@ function requiredCreateText(value: unknown, field: string, maximum: number): str
   return value;
 }
 
-export async function readBinary(request: IncomingMessage, limit: number): Promise<Uint8Array> {
+const BINARY_READ_IDLE_TIMEOUT_MS = 30_000;
+
+export async function readBinary(
+  request: IncomingMessage,
+  limit: number,
+  idleTimeoutMs = BINARY_READ_IDLE_TIMEOUT_MS,
+): Promise<Uint8Array> {
   const tooLarge = () => new HttpError(413, "Attachment exceeds the 100 MB limit.");
   const header = request.headers["content-length"];
   const declared = header !== undefined && /^\d+$/u.test(header) ? Number(header) : null;
   if (declared !== null && declared > limit) throw tooLarge();
-  const target = declared === null ? null : new Uint8Array(declared);
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    if (size + bytes.length > limit) throw tooLarge();
-    if (!target) chunks.push(bytes);
-    else if (size + bytes.length > target.length)
-      throw new Error("The request body is longer than its Content-Length.");
-    else target.set(bytes, size);
-    size += bytes.length;
-  }
-  if (target) return size === target.length ? target : target.slice(0, size);
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return body;
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (outcome: { ok: true; body: Uint8Array } | { ok: false; error: unknown }) => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      request.off("data", onData);
+      request.off("end", onEnd);
+      request.off("error", onError);
+      request.off("aborted", onAborted);
+      if (outcome.ok) resolve(outcome.body);
+      else reject(outcome.error);
+    };
+
+    const armTimer = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        const error = new HttpError(408, "The request body timed out.");
+        finish({ ok: false, error });
+        request.destroy();
+      }, idleTimeoutMs);
+      timer.unref?.();
+    };
+
+    const onData = (chunk: unknown) => {
+      armTimer();
+      const bytes = Buffer.isBuffer(chunk)
+        ? chunk
+        : chunk instanceof Uint8Array
+          ? Buffer.from(chunk)
+          : Buffer.from(String(chunk));
+      if (size + bytes.length > limit) {
+        finish({ ok: false, error: tooLarge() });
+        request.destroy();
+        return;
+      }
+      if (declared !== null && size + bytes.length > declared) {
+        finish({ ok: false, error: new Error("The request body is longer than its Content-Length.") });
+        request.destroy();
+        return;
+      }
+      chunks.push(bytes);
+      size += bytes.length;
+    };
+
+    const onEnd = () => {
+      const body = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        body.set(chunk, offset);
+        offset += chunk.length;
+      }
+      finish({ ok: true, body });
+    };
+
+    const onError = (error: unknown) => finish({ ok: false, error });
+    const onAborted = () => finish({ ok: false, error: new HttpError(408, "The request body was aborted.") });
+
+    if (request.destroyed || request.aborted) {
+      reject(new HttpError(408, "The request body was aborted."));
+      return;
+    }
+    if (request.readableEnded) {
+      resolve(new Uint8Array(0));
+      return;
+    }
+
+    armTimer();
+    request.on("data", onData);
+    request.on("end", onEnd);
+    request.on("error", onError);
+    request.on("aborted", onAborted);
+  });
 }
 
 export function pageAnchor(url: URL): ConversationPageAnchor {

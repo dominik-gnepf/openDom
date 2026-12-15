@@ -9,6 +9,10 @@ export function mergeConversationPage<Message extends { id: string }>(
 ): Message[] {
   if (merge === "replace") return [...page];
   const pageIds = new Set(page.map((message) => message.id));
+  if (merge === "latest") {
+    const firstShared = loaded.findIndex((message) => pageIds.has(message.id));
+    if (firstShared !== -1) return [...loaded.slice(0, firstShared), ...page];
+  }
   const kept = loaded.filter((message) => !pageIds.has(message.id));
   return merge === "older" ? [...page, ...kept] : [...kept, ...page];
 }
@@ -22,6 +26,20 @@ export function missingReplyOriginals(page: Pick<ConversationPage, "messages" | 
     }
   }
   return missing;
+}
+
+export function mergeReplyOriginals<Message>(
+  page: ConversationPage,
+  incoming: Record<string, Message>,
+  previous?: { references?: Record<string, Message> | undefined; missingReferences?: Record<string, true> | undefined },
+) {
+  const absent = missingReplyOriginals(page);
+  const references = { ...previous?.references, ...incoming };
+  const missingReferences = { ...previous?.missingReferences, ...absent };
+  for (const id of Object.keys(absent)) delete references[id];
+  for (const id of Object.keys(incoming)) delete missingReferences[id];
+  for (const message of page.messages) delete missingReferences[message.id];
+  return { references, missingReferences };
 }
 
 export function windowedSnapshotMessages<Message extends { id: string }>(

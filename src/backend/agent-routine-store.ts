@@ -14,6 +14,7 @@ import {
   type ReceivedWebhookEvent,
   type RoutineRunStart,
   RoutineStore,
+  type SkippedRunRows,
   type WebhookReceiveResult,
 } from "./routine-store";
 import { ROUTINE_TABLES } from "./routine-tables";
@@ -57,6 +58,7 @@ export class AgentRoutineStore extends RoutineStore {
             ...(routine.limitPolicy ? { limitPolicy: routine.limitPolicy } : {}),
             ...(routine.missedPolicy ? { missedPolicy: routine.missedPolicy } : {}),
             ...(routine.runIn ? { runIn: routine.runIn } : {}),
+            ...(routine.checkScript ? { checkScript: routine.checkScript } : {}),
           },
           now,
         ),
@@ -136,14 +138,9 @@ export class AgentRoutineStore extends RoutineStore {
     return toRun(this.createRunRow(runSource(routine), triggerId, start, scheduledFor));
   }
 
-  skipOccurrences(
-    { agentId, ...fields }: Routine,
-    due: Date,
-    scheduledFor: Date,
-    nextRunAt: Date,
-    reason: string,
-  ): void {
-    this.skipOccurrenceRow({ ...fields, ownerId: agentId }, due, scheduledFor, nextRunAt, reason);
+  recordDue({ agentId, ...fields }: Routine, now: Date, skipReason: string | null): RoutineRun | null {
+    const run = this.recordDueRun({ ...fields, ownerId: agentId }, now, skipReason);
+    return run ? toRun(run) : null;
   }
 
   receiveWebhook(agentId: string, routineId: string, event: ReceivedWebhookEvent): WebhookReceiveResult<RoutineRun> {
@@ -159,8 +156,17 @@ export class AgentRoutineStore extends RoutineStore {
     return toRun(this.updateRunRow(runId, status, error));
   }
 
+  skippedBefore(run: RoutineRun): SkippedRunRows {
+    return this.skippedRowsBefore(run.agentId, run.routineId, run.id, run.createdAt);
+  }
+
   runForDelivery(deliveryId: string): RoutineRun | null {
     const run = this.runForHandleRow(deliveryId);
+    return run ? toRun(run) : null;
+  }
+
+  run(runId: string): RoutineRun | null {
+    const run = this.runRow(runId);
     return run ? toRun(run) : null;
   }
 }

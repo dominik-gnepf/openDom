@@ -5,6 +5,7 @@ import { Badge } from "../../badge";
 import { Button, IconButton } from "../../button";
 import { Dialog } from "../../complex";
 import { createScrollFades } from "../../components/createScrollFades";
+import type { TraceSpan, TraceSpanIcon, TraceSpanKind } from "../../data";
 import { createDigitRoll } from "../../digit-roll";
 import { DigitRuns } from "../../digit-runs";
 import { Input } from "../../form";
@@ -35,24 +36,7 @@ import { Kbd } from "../../surface";
 import { type TextValue, useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
 
-export type TraceSpanKind = "model" | "tool" | "waiting" | "handoff";
-
-export type TraceSpanIcon = "agent" | "thinking" | "text" | "search" | "read" | "edit" | "command" | "web" | "tool";
-
-export interface TraceSpan {
-  id: string;
-  parentId: string | null;
-  name: string;
-  detail?: string;
-  kind: TraceSpanKind;
-  icon?: TraceSpanIcon;
-  failed?: boolean;
-  error?: string | undefined;
-  start: number;
-  end: number | null;
-  tokens?: number;
-  costUsd?: number;
-}
+export type { TraceSpan, TraceSpanIcon, TraceSpanKind } from "../../data";
 
 export type TraceKeyboard = "mac" | "pc";
 
@@ -178,7 +162,7 @@ function spanEnd(span: TraceSpan, now: number): number {
 }
 
 function unfinished(span: TraceSpan): TraceSpan {
-  const { failed: _failed, tokens: _tokens, costUsd: _costUsd, ...open } = span;
+  const { failed: _failed, tokens: _tokens, cachedInput: _cachedInput, costUsd: _costUsd, ...open } = span;
   return { ...open, end: null };
 }
 
@@ -392,18 +376,20 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
     const children = tree();
     let cost: number | null = null;
     let tokens: number | null = null;
+    let cachedInput: number | null = null;
     let modelCalls = 0;
     let toolCalls = 0;
     let errors = 0;
     for (const span of view().spans) {
       if (span.costUsd !== undefined) cost = (cost ?? 0) + span.costUsd;
       if (span.tokens !== undefined) tokens = (tokens ?? 0) + span.tokens;
+      if (span.cachedInput !== undefined) cachedInput = (cachedInput ?? 0) + span.cachedInput;
       if (span.failed) errors += 1;
       if (children.has(span.id)) continue;
       if (span.kind === "model") modelCalls += 1;
       else if (span.kind === "tool" || span.kind === "handoff") toolCalls += 1;
     }
-    return { cost, tokens, modelCalls, toolCalls, errors };
+    return { cost, tokens, cachedInput, modelCalls, toolCalls, errors };
   });
 
   const subtreeCost = createMemo(() => {
@@ -706,8 +692,11 @@ export function TraceWaterfall(props: TraceWaterfallProps) {
         <Show when={totals().cost}>
           {(cost) => <TraceTotal label={t("chat.trace.cost")} value={cost()} format={formatShownCost} />}
         </Show>
-        <Show when={totals().tokens}>
-          {(tokens) => <TraceTotal label={t("chat.trace.tokens")} value={tokens()} format={format.compact} />}
+        <Show when={totals().tokens || totals().cachedInput}>
+          <TraceTotal label={t("chat.trace.tokens")} value={totals().tokens ?? 0} format={format.compact} />
+        </Show>
+        <Show when={totals().cachedInput}>
+          {(cached) => <TraceTotal label={t("chat.trace.cachedInput")} value={cached()} format={format.compact} />}
         </Show>
         <TraceTotal label={t("chat.trace.llmCalls")} value={totals().modelCalls} format={format.number} />
         <TraceTotal label={t("chat.trace.toolCalls")} value={totals().toolCalls} format={format.number} />

@@ -1,9 +1,4 @@
-import {
-  type SpeechModelStatus,
-  VOICE_KEY_PROVIDER_NAMES,
-  type VoiceKeyProvider,
-  type VoiceModelStatus,
-} from "@openbot/contracts/ipc";
+import { type SpeechModelStatus, VOICE_KEY_PROVIDER_NAMES, type VoiceModelStatus } from "@openbot/contracts/ipc";
 import {
   Button,
   Download,
@@ -27,8 +22,7 @@ import {
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createRoot, createStore, getOwner, onCleanup, runWithOwner, Show, untrack } from "solid-js";
-
-export type ModelPlace = "local" | VoiceKeyProvider;
+import type { ModelPlace } from "./voice-model-catalog";
 
 const PLACE_ORDER: readonly ModelPlace[] = ["local", "elevenlabs", "groq", "xai"];
 
@@ -41,12 +35,6 @@ export interface ModelChoice<Id extends string> {
 interface ModelGroup<Id extends string> {
   place: ModelPlace;
   ids: Id[];
-}
-
-function shortName(choice: ModelChoice<string>): string {
-  if (choice.place === "local") return choice.name;
-  const provider = `${VOICE_KEY_PROVIDER_NAMES[choice.place]} `;
-  return choice.name.startsWith(provider) ? choice.name.slice(provider.length) : choice.name;
 }
 
 function fullName(choice: ModelChoice<string>): string {
@@ -72,6 +60,7 @@ interface VoiceModelRowProps<Id extends string> {
   action?: JSX.Element | undefined;
   disabled: boolean;
   mount: HTMLElement | undefined;
+  onServer?: boolean;
 }
 
 export function VoiceModelRow<Id extends string>(props: VoiceModelRowProps<Id>) {
@@ -84,7 +73,11 @@ export function VoiceModelRow<Id extends string>(props: VoiceModelRowProps<Id>) 
       ids: props.choices.filter((choice) => choice.place === place).map((choice) => choice.id),
     })).filter((group) => group.ids.length > 0);
   const groupName = (place: ModelPlace) =>
-    place === "local" ? t("settings.voice.model.group.local") : VOICE_KEY_PROVIDER_NAMES[place];
+    place !== "local"
+      ? VOICE_KEY_PROVIDER_NAMES[place]
+      : props.onServer
+        ? t("server.settings.voiceModel.group")
+        : t("settings.voice.model.group.local");
   const phase = () => props.file?.status?.phase;
   const fileText = (): string | null => {
     const file = props.file;
@@ -135,7 +128,11 @@ export function VoiceModelRow<Id extends string>(props: VoiceModelRowProps<Id>) 
               variant="ghost"
               size="sm"
               type="button"
-              aria-label={t("settings.voice.model.removeLabel", { name: name() })}
+              aria-label={
+                props.onServer
+                  ? t("server.settings.voiceModel.removeLabel", { name: name() })
+                  : t("settings.voice.model.removeLabel", { name: name() })
+              }
               onClick={() => props.onRemove()}
             >
               {t("common.remove")}
@@ -154,7 +151,7 @@ export function VoiceModelRow<Id extends string>(props: VoiceModelRowProps<Id>) 
               <SelectSection>{groupName(sectionProps.section.rawValue.place)}</SelectSection>
             )}
             itemComponent={(selectProps) => (
-              <SelectItem item={selectProps.item}>{modelShortName(choiceOf(selectProps.item.rawValue))}</SelectItem>
+              <SelectItem item={selectProps.item}>{modelFullName(choiceOf(selectProps.item.rawValue))}</SelectItem>
             )}
           >
             <SelectTrigger size="sm" aria-label={t("settings.voice.model.title")}>
@@ -168,16 +165,12 @@ export function VoiceModelRow<Id extends string>(props: VoiceModelRowProps<Id>) 
   );
 }
 
-function modelShortName(choice: ModelChoice<string> | undefined): string {
-  return choice ? shortName(choice) : "";
-}
-
 function modelFullName(choice: ModelChoice<string> | undefined): string {
   return choice ? fullName(choice) : "";
 }
 
 interface VoiceKeyRowProps {
-  provider: VoiceKeyProvider;
+  providerName: string;
   saved: boolean;
   onSave: (key: string) => Promise<boolean>;
   onRemove: () => void;
@@ -186,7 +179,7 @@ interface VoiceKeyRowProps {
 export function VoiceKeyRow(props: VoiceKeyRowProps) {
   const { t } = useText();
   const [key, setKey] = createStore({ draft: "", saving: false });
-  const provider = () => VOICE_KEY_PROVIDER_NAMES[props.provider];
+  const provider = () => props.providerName;
   const label = () => t("settings.voice.apiKey.providerLabel", { provider: provider() });
   const save = async () => {
     const draft = key.draft.trim();
@@ -268,6 +261,7 @@ export interface ModelDownload {
 }
 
 interface ModelDownloadToastsProps {
+  scope?: string;
   downloads: readonly ModelDownload[];
   running: readonly string[];
   onCancel: (id: string) => void;
@@ -290,7 +284,7 @@ export function ModelDownloadToasts(props: ModelDownloadToastsProps) {
   const owner = getOwner();
   const open = new Map<string, () => void>();
   const cancelled = new Set<string>();
-  const toastId = (id: string) => `voice-model-${id}`;
+  const toastId = (id: string) => (props.scope ? `voice-model-${props.scope}-${id}` : `voice-model-${id}`);
   const download = (id: string) => props.downloads.find((entry) => entry.id === id);
 
   const raise = (id: string) => {

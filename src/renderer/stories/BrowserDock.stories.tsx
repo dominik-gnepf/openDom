@@ -89,6 +89,10 @@ export const UserControl: Story = {
   args: { working: true, island: { kind: "activity", control: "user" }, onHandoff: fn() },
 };
 
+export const StepRequest: Story = {
+  args: { island: { kind: "activity", control: "request" }, onHandoff: fn() },
+};
+
 export const SecretRequest: Story = {
   args: { working: true, island: { kind: "secret", request: secretRequest } },
 };
@@ -100,5 +104,17 @@ export const Reply: Story = {
       id: "reply-1",
       body: "The Team plan is the cheapest with SSO: 12 € per seat each month, billed yearly.",
     },
+  },
+};
+
+export const NotesNotSent: Story = {
+  args: {
+    notes: [
+      { id: "note-1", text: "Make this button larger" },
+      { id: "note-2", text: "The price here is wrong" },
+    ],
+    onOpenNote: fn(),
+    onRemoveNote: fn(),
+    error: "Chief cannot take messages now. Go back to the chat to see why.",
   },
 };

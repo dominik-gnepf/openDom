@@ -19,19 +19,28 @@ import {
   Text,
   Trash2,
 } from "@openbot/ui";
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { useText } from "../../text";
-import { MobileConnectAddPhoneDialog, MobileConnectLinkDialog } from "./MobileConnectDialogs";
+import {
+  MobileConnectAddPhoneDialog,
+  MobileConnectLinkDialog,
+  type MobileInstallRequest,
+} from "./MobileConnectDialogs";
 import { RemoteNetworkRouteChoice } from "./RemoteNetworkRouteChoice";
 import type { SettingsMobileConnectStore } from "./stores/mobile-connect-store";
 
+export type { MobileInstallRequest };
+
 interface SettingsMobileConnectTabProps {
   store: SettingsMobileConnectStore;
+  pairingDescription?: string | undefined;
   canCreateTicket: boolean;
   canCancelTicket: boolean;
   canManageLink: boolean;
   canRevokeDevice: boolean;
   canSetRoute: boolean;
+  installRequest?: MobileInstallRequest | null | undefined;
+  onInstallRequestHandled?: (() => void) | undefined;
 }
 
 const IOS_PLATFORM_LABEL = "iOS";
@@ -41,6 +50,16 @@ export function SettingsMobileConnectTab(props: SettingsMobileConnectTabProps) {
   const { t } = useText();
   const [adding, setAdding] = createSignal(false);
   const [linkOpen, setLinkOpen] = createSignal(false);
+  const [dialogInstallRequest, setDialogInstallRequest] = createSignal<MobileInstallRequest | null>(null);
+  createEffect(
+    () => (props.canCreateTicket ? props.installRequest : null),
+    (request) => {
+      if (!request) return;
+      setDialogInstallRequest(request);
+      setAdding(true);
+      props.onInstallRequestHandled?.();
+    },
+  );
   const devices = () => props.store.state.devices.devices;
   const addButton = () => (
     <Button
@@ -57,7 +76,7 @@ export function SettingsMobileConnectTab(props: SettingsMobileConnectTabProps) {
   return (
     <SettingsSection
       title={t("settings.mobileConnect.phones.title")}
-      description={t("settings.mobileConnect.phones.description")}
+      description={props.pairingDescription ?? t("settings.mobileConnect.phones.description")}
       actions={
         <>
           <Show when={props.store.state.devices.loading}>
@@ -116,6 +135,7 @@ export function SettingsMobileConnectTab(props: SettingsMobileConnectTabProps) {
         open={adding()}
         store={props.store}
         canCancelTicket={props.canCancelTicket}
+        installRequest={dialogInstallRequest()}
         onClose={() => setAdding(false)}
       />
       <Show when={props.canManageLink}>
@@ -202,7 +222,7 @@ function PhoneCard(props: { store: SettingsMobileConnectStore; device: MobileCon
 function LinkCard(props: { store: SettingsMobileConnectStore; onOpen: () => void }) {
   const { t, format } = useText();
   const link = () => props.store.state.link;
-  const phones = () => props.store.state.devices.devices.filter((device) => device.via === "link").length;
+  const phones = props.store.linkedPhoneCount;
   return (
     <div class="settings-mobile-link-card-slot" data-settings-row="settings.mobileConnect.link.title">
       <Show
